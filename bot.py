@@ -3124,10 +3124,10 @@ async def rankingsp(
     interaction: discord.Interaction
 ):
 
-    if not is_admin(interaction):
+    if not is_moderator_plus(interaction):
 
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can create rankings.",
+            f"❌ {MODERATOR_ONLY_TEXT} can create rankings.",
             ephemeral=True
         )
 
@@ -3239,10 +3239,10 @@ async def rankingsu(
     rank: app_commands.Choice[int]
 ):
 
-    if not is_admin(interaction):
+    if not is_moderator_plus(interaction):
 
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can update rankings.",
+            f"❌ {MODERATOR_ONLY_TEXT} can update rankings.",
             ephemeral=True
         )
 
@@ -3371,10 +3371,10 @@ async def rankingsr(
     user_id: str
 ):
 
-    if not is_admin(interaction):
+    if not is_moderator_plus(interaction):
 
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can remove fighters.",
+            f"❌ {MODERATOR_ONLY_TEXT} can remove fighters.",
             ephemeral=True
         )
 
@@ -3475,9 +3475,9 @@ async def rankingsclearunknown(
     interaction: discord.Interaction
 ):
 
-    if not is_admin(interaction):
+    if not is_moderator_plus(interaction):
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can clear unknown fighters.",
+            f"❌ {MODERATOR_ONLY_TEXT} can clear unknown fighters.",
             ephemeral=True
         )
         return
@@ -6219,10 +6219,10 @@ async def setrecord(
     streak: str = None
 ):
 
-    if not is_staff(interaction):
+    if not is_moderator_plus(interaction):
 
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can set records.",
+            f"❌ {MODERATOR_ONLY_TEXT} can set records.",
             ephemeral=True
         )
 
@@ -6672,10 +6672,10 @@ async def editrecord(
     streak: str = None
 ):
 
-    if not is_staff(interaction):
+    if not is_moderator_plus(interaction):
 
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can edit records.",
+            f"❌ {MODERATOR_ONLY_TEXT} can edit records.",
             ephemeral=True
         )
 
@@ -6930,10 +6930,10 @@ async def resetrecord(
     delete_fights: bool = False
 ):
 
-    if not is_staff(interaction):
+    if not is_moderator_plus(interaction):
 
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can reset records.",
+            f"❌ {MODERATOR_ONLY_TEXT} can reset records.",
             ephemeral=True
         )
 
@@ -7213,10 +7213,10 @@ async def removefight(
     fight_id: int = None
 ):
 
-    if not is_staff(interaction):
+    if not is_moderator_plus(interaction):
 
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can remove fights.",
+            f"❌ {MODERATOR_ONLY_TEXT} can remove fights.",
             ephemeral=True
         )
 
@@ -7500,10 +7500,10 @@ async def syncnicknames(
     interaction: discord.Interaction
 ):
 
-    if not is_staff(interaction):
+    if not is_moderator_plus(interaction):
 
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can sync nicknames.",
+            f"❌ {MODERATOR_ONLY_TEXT} can sync nicknames.",
             ephemeral=True
         )
 
@@ -8853,9 +8853,9 @@ class SuggestionView(
 
     async def interaction_check(self, interaction):
 
-        if not is_staff(interaction):
+        if not is_moderator_plus(interaction):
             await interaction.response.send_message(
-                f"❌ {STAFF_ONLY_TEXT} can change the rankings.",
+                f"❌ {MODERATOR_ONLY_TEXT} can change the rankings.",
                 ephemeral=True
             )
             return False
@@ -9861,9 +9861,9 @@ async def mainvote(
     fighters: str = None
 ):
 
-    if not is_staff(interaction):
+    if not is_moderator_plus(interaction):
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can start votes.",
+            f"❌ {MODERATOR_ONLY_TEXT} can start votes.",
             ephemeral=True
         )
         return
@@ -11094,10 +11094,10 @@ async def importfights(
     file: discord.Attachment = None
 ):
 
-    if not is_staff(interaction):
+    if not is_moderator_plus(interaction):
 
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can import fights.",
+            f"❌ {MODERATOR_ONLY_TEXT} can import fights.",
             ephemeral=True
         )
 
@@ -11496,10 +11496,10 @@ async def scanresults(
     since: str = None
 ):
 
-    if not is_staff(interaction):
+    if not is_moderator_plus(interaction):
 
         await interaction.response.send_message(
-            f"❌ {STAFF_ONLY_TEXT} can import fights.",
+            f"❌ {MODERATOR_ONLY_TEXT} can import fights.",
             ephemeral=True
         )
 
@@ -18264,8 +18264,8 @@ async def givecoins(
     reason: str = None
 ):
 
-    if not is_staff(interaction):
-        await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can give coins.", ephemeral=True)
+    if not is_senior_staff(interaction):
+        await interaction.response.send_message(f"❌ {SENIOR_ONLY_TEXT} can give coins.", ephemeral=True)
         return
 
     if not amount or abs(amount) > 1_000_000:
@@ -19017,8 +19017,8 @@ async def openbets(
     card: str = None
 ):
 
-    if not is_staff(interaction):
-        await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can open betting.", ephemeral=True)
+    if not is_moderator_plus(interaction):
+        await interaction.response.send_message(f"❌ {MODERATOR_ONLY_TEXT} can open betting.", ephemeral=True)
         return
 
     notice = None
@@ -19131,8 +19131,8 @@ async def lockbets(
     interaction: discord.Interaction
 ):
 
-    if not is_staff(interaction):
-        await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can lock betting.", ephemeral=True)
+    if not is_moderator_plus(interaction):
+        await interaction.response.send_message(f"❌ {MODERATOR_ONLY_TEXT} can lock betting.", ephemeral=True)
         return
 
     markets = discipline_query(
@@ -21615,8 +21615,8 @@ async def belt(
     fighter: discord.Member = None
 ):
 
-    if not is_staff(interaction):
-        await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can change belts.", ephemeral=True)
+    if not is_moderator_plus(interaction):
+        await interaction.response.send_message(f"❌ {MODERATOR_ONLY_TEXT} can change belts.", ephemeral=True)
         return
 
     guild = interaction.guild
@@ -22067,10 +22067,10 @@ class AutoRankView(
 
     async def interaction_check(self, interaction):
 
-        if is_staff(interaction):
+        if is_moderator_plus(interaction):
             return True
 
-        await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can change the rankings.", ephemeral=True)
+        await interaction.response.send_message(f"❌ {MODERATOR_ONLY_TEXT} can change the rankings.", ephemeral=True)
         return False
 
     async def finish(self, interaction, items, dismissed: bool):
@@ -25374,9 +25374,9 @@ class ShopRequestView(
         return rows[0] if rows else None
 
     async def interaction_check(self, interaction):
-        if is_staff(interaction):
+        if is_moderator_plus(interaction):
             return True
-        await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can handle shop requests.", ephemeral=True)
+        await interaction.response.send_message(f"❌ {MODERATOR_ONLY_TEXT} can handle shop requests.", ephemeral=True)
         return False
 
     async def approve(self, interaction):
@@ -27406,22 +27406,25 @@ HELP_SECTIONS = {
         ("Sign-ups", ["fnsignup", "livesignup", "signuptimes", "signupclose", "signuppaste", "inactive"]),
         ("Building cards", ["matchmaking", "createfights", "viewcard", "dmfightnight", "dmlivecard", "livecheckin",
                             "listpaste", "addfighter", "removefighter", "replacefight"]),
-        ("Results & records", ["result", "fights", "editfight", "removefight", "addstrikes", "awards", "recap",
-                               "setrecord", "editrecord", "resetrecord", "syncnicknames"]),
-        ("Importing old fights", ["importtemplate", "importfights", "scanresults"]),
-        ("Rankings & titles", ["rankingsp", "rankingsu", "rankingsr", "rankingsclearunknown", "rankingsupdate",
-                               "belt", "titlehistory"]),
-        ("Betting & coins", ["openbets", "lockbets", "cancelfight", "givecoins", "fantasyextra"]),
-        ("Posts & media", ["mainvote", "leaderboard", "taleofthetape", "interview", "interviews", "vodset", "vodclear"]),
+        ("Results & records", ["result", "fights", "editfight", "addstrikes", "awards", "recap"]),
+        ("Importing old fights", ["importtemplate"]),
+        ("Rankings & titles", ["titlehistory"]),
+        ("Betting", ["cancelfight"]),
+        ("Posts & media", ["leaderboard", "taleofthetape", "interview", "interviews", "vodset", "vodclear"]),
         ("Discipline", ["warn", "removewarning", "unsuspend", "warnings"]),
-        ("Teams", ["teamcreate", "teamedit", "teamdelete"]),
-        ("Staff tools", ["rating", "fightername", "formername", "health", "staffreport", "approvemember", "away"]),
+        ("Teams", ["teamcreate", "teamedit"]),
+        ("Staff tools", ["rating", "fightername", "formername", "health", "staffreport", "away"]),
     ],
     "moderator": [
         ("Moderator+", ["editstats", "transferfighter", "halloffame", "shopadmin", "shoppost", "lootdrop", "contract", "cardedit"]),
+        ("Records & results", ["setrecord", "editrecord", "resetrecord", "removefight", "syncnicknames",
+                               "importfights", "scanresults"]),
+        ("Rankings & titles", ["rankingsp", "rankingsu", "rankingsr", "rankingsclearunknown", "rankingsupdate", "belt"]),
+        ("Betting, fantasy & posts", ["openbets", "lockbets", "fantasyextra", "mainvote"]),
+        ("Teams & members", ["teamdelete", "approvemember"]),
     ],
     "senior": [
-        ("Head Moderator+", ["admincoin", "betoverview", "fantasyoverview", "backup", "welcome", "payrates"]),
+        ("Head Moderator+", ["admincoin", "givecoins", "betoverview", "fantasyoverview", "backup", "welcome", "payrates"]),
     ],
 }
 
@@ -29779,8 +29782,8 @@ async def rankingsupdate(
     post_time: str = None
 ):
 
-    if not is_staff(interaction):
-        await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can manage rankings updates.", ephemeral=True)
+    if not is_moderator_plus(interaction):
+        await interaction.response.send_message(f"❌ {MODERATOR_ONLY_TEXT} can manage rankings updates.", ephemeral=True)
         return
 
     guild = interaction.guild
@@ -31836,8 +31839,8 @@ async def teamedit(interaction: discord.Interaction, team: str, name: str = None
 @app_commands.describe(team="Which team")
 @app_commands.autocomplete(team=team_autocomplete)
 async def teamdelete(interaction: discord.Interaction, team: str):
-    if not is_staff(interaction):
-        await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can close teams.", ephemeral=True)
+    if not is_moderator_plus(interaction):
+        await interaction.response.send_message(f"❌ {MODERATOR_ONLY_TEXT} can close teams.", ephemeral=True)
         return
     target = get_team(int(team)) if str(team).isdigit() else None
     if not target or target["guild_id"] != interaction.guild.id:
@@ -35629,8 +35632,8 @@ def member_approved(guild_id: int, user_id: int):
 @bot.tree.command(name="approvemember", description="Staff: let a new member use everything now, without the new-member wait.")
 @app_commands.describe(member="Who to approve", remove="Take the approval away again")
 async def approvemember(interaction: discord.Interaction, member: discord.Member, remove: bool = False):
-    if not is_staff(interaction):
-        await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can approve members.", ephemeral=True)
+    if not is_moderator_plus(interaction):
+        await interaction.response.send_message(f"❌ {MODERATOR_ONLY_TEXT} can approve members.", ephemeral=True)
         return
     if member.bot:
         await interaction.response.send_message("❌ That's a bot.", ephemeral=True)
@@ -35704,8 +35707,8 @@ def swaps_left(guild_id: int, user_id: int, round_row):
 @app_commands.describe(member="Who gets them", swaps="Extra swaps (picks) for this card", captain="Extra captain changes for this card")
 async def fantasyextra(interaction: discord.Interaction, member: discord.Member,
                        swaps: app_commands.Range[int, 0, 10] = 0, captain: app_commands.Range[int, 0, 10] = 0):
-    if not is_staff(interaction):
-        await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can give fantasy extras.", ephemeral=True)
+    if not is_moderator_plus(interaction):
+        await interaction.response.send_message(f"❌ {MODERATOR_ONLY_TEXT} can give fantasy extras.", ephemeral=True)
         return
     if not swaps and not captain:
         await interaction.response.send_message("Pick how many extra swaps and/or captain changes to give.", ephemeral=True)
@@ -36437,4 +36440,4 @@ except discord.HTTPException as error:
 
         time.sleep(BLOCKED_WAIT_SECONDS)
 
-    raise
+    raise
