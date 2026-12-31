@@ -63,7 +63,7 @@ DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "").strip()
 LOGIN_ON = bool(SITE_URL and DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET)
 TWITCH_URL = os.getenv("TWITCH_URL", "").strip()
 WEBSITE_ON = os.getenv("WEBSITE", "on").strip().lower() not in ("off", "no", "false", "0")
-SITE_VERSION = "37"
+SITE_VERSION = "41"
 _THEME_BANNERS = {}
 COMMENTARY_ROLE = os.getenv("COMMENTARY_ROLE", "[COMMENTARY]").strip()    # who can open /commentary (plus Helper+)             # theme -> (made at, gif bytes); the bot only uses a themed banner once it's here            # bump if the styles change and browsers keep the old ones
 CACHE_SECONDS = 60            # each page is rebuilt at most once a minute
@@ -580,7 +580,9 @@ def next_event(ctx):
         return {"name": name, "when": int(when), "bouts": bouts}
 
     # 2) The last saved card, if none of its fights have been logged yet.
-    cards = ctx.q("SELECT * FROM fight_cards WHERE guild_id = ? ORDER BY id DESC LIMIT 1", (ctx.gid,))
+    #    Private ones (saved, but the DMs haven't gone out yet) are passed over.
+    cards = [card for card in ctx.q("SELECT * FROM fight_cards WHERE guild_id = ? ORDER BY id DESC LIMIT 5", (ctx.gid,))
+             if ctx.fight_card_public(card)][:1]
 
     if cards:
         card = cards[0]
@@ -4236,6 +4238,21 @@ img{max-width:100%}
 .ftheme-freedom .ftile,.ftheme-freedom .tile{box-shadow:inset 0 3px 0 #E0414F}
 .ftheme-freedom .ftile:nth-child(2n),.ftheme-freedom .tile:nth-child(2n){box-shadow:inset 0 3px 0 #F5F0E4}
 .ftheme-freedom .ftile:nth-child(3n),.ftheme-freedom .tile:nth-child(3n){box-shadow:inset 0 3px 0 #4C7BD9}
+/* New Year 2027: midnight sky, fireworks and confetti */
+.fstyle-newyear{--nyfw:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cpath d='M128 100L181 100M127 107L191 124M124 114L170 140M120 120L166 166M114 124L140 170M107 127L124 191M100 128L100 181M93 127L76 191M86 124L60 170M80 120L34 166M76 114L30 140M73 107L9 124M72 100L19 100M73 93L9 76M76 86L30 60M80 80L34 34M86 76L60 30M93 73L76 9M100 72L100 19M107 73L124 9M114 76L140 30M120 80L166 34M124 86L170 60M127 93L191 76M117 102L150 107M116 107L154 122M114 111L140 131M111 114L135 146M107 116L119 146M102 117L108 158M98 117L93 150M93 116L78 154M89 114L69 140M86 111L54 135M84 107L54 119M83 102L42 108M83 98L50 93M84 93L46 78M86 89L60 69M89 86L65 54M93 84L81 54M98 83L92 42M102 83L107 50M107 84L122 46M111 86L131 60M114 89L146 65M116 93L146 81M117 98L158 92' stroke='%23FFD66E' stroke-width='2' stroke-linecap='round' stroke-dasharray='30 5 1 6' opacity='.8'/%3E%3C/svg%3E"),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cpath d='M128 100L181 100M127 107L191 124M124 114L170 140M120 120L166 166M114 124L140 170M107 127L124 191M100 128L100 181M93 127L76 191M86 124L60 170M80 120L34 166M76 114L30 140M73 107L9 124M72 100L19 100M73 93L9 76M76 86L30 60M80 80L34 34M86 76L60 30M93 73L76 9M100 72L100 19M107 73L124 9M114 76L140 30M120 80L166 34M124 86L170 60M127 93L191 76M117 102L150 107M116 107L154 122M114 111L140 131M111 114L135 146M107 116L119 146M102 117L108 158M98 117L93 150M93 116L78 154M89 114L69 140M86 111L54 135M84 107L54 119M83 102L42 108M83 98L50 93M84 93L46 78M86 89L60 69M89 86L65 54M93 84L81 54M98 83L92 42M102 83L107 50M107 84L122 46M111 86L131 60M114 89L146 65M116 93L146 81M117 98L158 92' stroke='%23FF7AC4' stroke-width='2' stroke-linecap='round' stroke-dasharray='30 5 1 6' opacity='.8'/%3E%3C/svg%3E"),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cpath d='M128 100L181 100M127 107L191 124M124 114L170 140M120 120L166 166M114 124L140 170M107 127L124 191M100 128L100 181M93 127L76 191M86 124L60 170M80 120L34 166M76 114L30 140M73 107L9 124M72 100L19 100M73 93L9 76M76 86L30 60M80 80L34 34M86 76L60 30M93 73L76 9M100 72L100 19M107 73L124 9M114 76L140 30M120 80L166 34M124 86L170 60M127 93L191 76M117 102L150 107M116 107L154 122M114 111L140 131M111 114L135 146M107 116L119 146M102 117L108 158M98 117L93 150M93 116L78 154M89 114L69 140M86 111L54 135M84 107L54 119M83 102L42 108M83 98L50 93M84 93L46 78M86 89L60 69M89 86L65 54M93 84L81 54M98 83L92 42M102 83L107 50M107 84L122 46M111 86L131 60M114 89L146 65M116 93L146 81M117 98L158 92' stroke='%237EC8FF' stroke-width='2' stroke-linecap='round' stroke-dasharray='30 5 1 6' opacity='.8'/%3E%3C/svg%3E"),url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Cpath d='M128 100L181 100M127 107L191 124M124 114L170 140M120 120L166 166M114 124L140 170M107 127L124 191M100 128L100 181M93 127L76 191M86 124L60 170M80 120L34 166M76 114L30 140M73 107L9 124M72 100L19 100M73 93L9 76M76 86L30 60M80 80L34 34M86 76L60 30M93 73L76 9M100 72L100 19M107 73L124 9M114 76L140 30M120 80L166 34M124 86L170 60M127 93L191 76M117 102L150 107M116 107L154 122M114 111L140 131M111 114L135 146M107 116L119 146M102 117L108 158M98 117L93 150M93 116L78 154M89 114L69 140M86 111L54 135M84 107L54 119M83 102L42 108M83 98L50 93M84 93L46 78M86 89L60 69M89 86L65 54M93 84L81 54M98 83L92 42M102 83L107 50M107 84L122 46M111 86L131 60M114 89L146 65M116 93L146 81M117 98L158 92' stroke='%23B28CFF' stroke-width='2' stroke-linecap='round' stroke-dasharray='30 5 1 6' opacity='.8'/%3E%3C/svg%3E");position:relative;overflow:hidden;border-bottom:3px solid #F2C960;background:radial-gradient(60% 90% at 82% 10%,rgba(150,70,220,.42),transparent 70%),radial-gradient(50% 60% at 40% 110%,rgba(242,201,96,.2),transparent 70%),linear-gradient(180deg,#1E1654,#0E0B2E 60%,#08080A)}
+.fstyle-newyear>*{position:relative;z-index:1}
+.fstyle-newyear::before,.fstyle-newyear::after{position:absolute;pointer-events:none}
+.fstyle-newyear::before{content:"";z-index:0;right:0;top:0;width:min(620px,100%);height:100%;background-repeat:no-repeat;background-image:var(--nyfw);background-size:240px 240px,170px 170px,200px 200px,120px 120px;background-position:86% 30%,34% 12%,100% 84%,48% 72%;animation:nyfw 5s ease-in-out infinite alternate}
+.fstyle-newyear::after{content:"★ NEW YEAR 2027 ★";z-index:1;right:max(16px,4vw);top:18px;font:800 12px Inter,system-ui,sans-serif;letter-spacing:.24em;color:#FFE8AA}
+.fstyle-newyear .fhero-name{color:#fff;text-shadow:0 3px 0 #703ED6,0 0 30px rgba(242,201,96,.45)}
+.fstyle-newyear .av-hero{box-shadow:0 0 0 3px #FFE8AA,0 0 0 7px #7C56E0,0 0 0 10px #1E1654,0 0 44px rgba(242,201,96,.4)}
+@keyframes nyfw{from{opacity:.45;transform:scale(.96)}to{opacity:.95;transform:scale(1.03)}}
+@media (max-width:700px){.fstyle-newyear::before{background-size:170px 170px,110px 110px,170px 170px,100px 100px;background-position:100% 7%,34% 9%,108% 90%,62% 99%}}
+@media (prefers-reduced-motion:reduce){.fstyle-newyear::before{animation:none}}
+.ftheme-newyear{--gold:#F2C960;--gold2:#FFE8AA}
+.ftheme-newyear .ftile,.ftheme-newyear .tile{box-shadow:inset 0 3px 0 #F2C960}
+.ftheme-newyear .ftile:nth-child(2n),.ftheme-newyear .tile:nth-child(2n){box-shadow:inset 0 3px 0 #7C56E0}
+.ftheme-newyear .ftile:nth-child(3n),.ftheme-newyear .tile:nth-child(3n){box-shadow:inset 0 3px 0 #FF7AC4}
 .fboost{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.08em;color:#FFC2FF;background:rgba(244,127,255,.14);border:1px solid rgba(244,127,255,.5);border-radius:999px;padding:3px 10px;margin-left:6px;vertical-align:middle}
 /* Profile Theme across the whole fighter page: accents, tabs, numbers and links use the theme colour */
 .ftheme-crimson{--gold:#E5534B;--gold2:#FF9A92}
@@ -5218,7 +5235,10 @@ ACCOUNT_JS = r"""
         var links = '<a href="/me"><span class="nd-t">My PFO</span><span class="nd-s">Your fights, bets, fantasy and more</span></a>'
           + '<a href="/me/cards"><span class="nd-t">My cards</span><span class="nd-s">Your collection and trades</span></a>';
         if (me.levels.staff) links += '<a href="/dashboard"><span class="nd-t">Staff dashboard</span><span class="nd-s">Helper and above</span></a>';
-        if (me.levels.mod) links += '<a href="/cardbuilder"><span class="nd-t">Card builder</span><span class="nd-s">Moderator+ · live sign-ups and drag and drop card</span></a>';
+        if (me.levels.mod) links += '<a href="/cardbuilder"><span class="nd-t">Card builder</span><span class="nd-s">Moderator+ · live sign-ups and drag and drop card</span></a>'
+          + '<a href="/eventdesk"><span class="nd-t">Event desk</span><span class="nd-s">Moderator+ · card DMs, check-in and results</span></a>'
+          + '<a href="/signupdms"><span class="nd-t">Sign-up DMs</span><span class="nd-s">Moderator+ · approve comeback and last call DMs</span></a>'
+          + '<a href="/discipline"><span class="nd-t">Warnings</span><span class="nd-s">Moderator+ · warnings, suspensions and away</span></a>';
         if (me.levels.commentary) links += '<a href="/commentary"><span class="nd-t">🎙️ Commentary desk</span><span class="nd-s">The card with a tale of the tape for every fight</span></a>';
         if (me.levels.senior) links += '<a href="/stats"><span class="nd-t">Site stats</span><span class="nd-s">Head Moderator+</span></a>';
         links += '<div class="nu-sep"></div><button type="button" data-out="0"><span class="nd-t">Log out</span></button><button type="button" data-out="1"><span class="nd-t">Log out everywhere</span><span class="nd-s">Every phone and computer</span></button>';
@@ -5518,7 +5538,7 @@ V2_JS = r"""
     else if (path.indexOf('/fighter/') === 0 && location.pathname !== path) label = 'Back to fighter';
     else {
       var names = { '/live': 'Live card', '/results': 'Results', '/fighters': 'Fighters', '/sportsbook': 'Sportsbook', '/fantasy': 'Fantasy',
-        '/titles': 'Titles', '/leaderboards': 'Leaderboards', '/compare': 'Head to head', '/me': 'My PFO', '/staff': 'Staff', '/dashboard': 'Staff dashboard', '/commentary': 'Commentary', '/cardbuilder': 'Card builder', '/teams': 'Teams', '/social': 'Social',
+        '/titles': 'Titles', '/leaderboards': 'Leaderboards', '/compare': 'Head to head', '/me': 'My PFO', '/staff': 'Staff', '/dashboard': 'Staff dashboard', '/commentary': 'Commentary', '/cardbuilder': 'Card builder', '/eventdesk': 'Event desk', '/signupdms': 'Sign-up DMs', '/discipline': 'Warnings', '/teams': 'Teams', '/social': 'Social',
         '/records': 'Records', '/awards': 'Awards', '/week': 'The week', '/hall-of-fame': 'Hall of Fame', '/': 'Home' };
       label = names[path] || null;
     }
@@ -6479,6 +6499,8 @@ CARDBUILDER_CSS = r"""
 .cb-idx{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}
 .cb-row{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:12px 0;border-top:1px solid var(--line)}
 .cb-row:first-of-type{border-top:0}
+.cb-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.cb-copy{padding:20px}.cb-copy textarea{width:100%;margin:12px 0;font:14px/1.5 monospace}
+.cb-row:has(.cb-btns){flex-wrap:wrap}.cb-row .cb-btns{width:100%;justify-content:flex-start}
 .cb-row b,.cb-row .muted{display:block}.cb-row .muted{font-size:13px}
 .cb-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px}
 .cb-bar .ninput{flex:1 1 260px;font-size:17px;font-weight:700;min-height:44px}
@@ -6498,7 +6520,7 @@ CARDBUILDER_CSS = r"""
 .cb-f img,.cb-av{width:32px;height:32px;border-radius:50%;flex:none;object-fit:cover;background:#1C1C21;display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--muted);pointer-events:none}
 .cb-n{min-width:0;flex:1}.cb-n b,.cb-n span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cb-n b{font-weight:600}.cb-n span{font-size:12px;color:var(--muted)}
-.cb-n .cb-flag{color:#FFB454}
+.cb-n .cb-flag{color:#FFB454}.cb-n .cb-why{white-space:normal;color:#B9B9C2}
 .cb-grip{flex:none;color:var(--dim);font-size:18px;line-height:1;padding:8px 4px;margin:-6px -4px;touch-action:none;cursor:grab}
 .cb-tick{flex:none;color:#3DD68C}
 .cb-sizes{display:flex;flex-wrap:wrap;gap:10px 22px;padding:14px 16px;border:1px solid var(--line2);border-radius:16px;background:var(--panel);margin-bottom:18px}
@@ -6526,12 +6548,43 @@ CARDBUILDER_CSS = r"""
 .cb-ghost{position:fixed;z-index:999;pointer-events:none;width:240px;margin:0;box-shadow:0 18px 40px rgba(0,0,0,.6);border-color:var(--gold);opacity:.96}
 .cb-dragging{cursor:grabbing;user-select:none;-webkit-user-select:none}
 .cb-wrap :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#cardbuilder button,#cardbuilder select{touch-action:manipulation;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#cardbuilder .cb-grip{touch-action:none}
+.cb-slot.target .cb-empty,.cb-slot.target .cb-f{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold);color:var(--text)}
+.cb-sheeth,.cb-dock,.cb-shade,.cb-mob{display:none}
+#cb-off:not(:empty){margin-bottom:12px}
+.cb-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}
+.cb-tabs button{min-height:44px;border:1px solid var(--line2);border-radius:10px;background:none;color:var(--muted);font:700 12px Inter,sans-serif;letter-spacing:.05em;cursor:pointer}
+.cb-tabs button[aria-pressed=true]{border-color:var(--gold);color:var(--gold2)}
+.cb-best{display:flex;gap:8px;align-items:center;margin-bottom:6px}.cb-best .cb-f{flex:1;min-width:0}.cb-best .cb-grip{display:none}.cb-best .btn{flex:none;padding:12px 12px}
+.cb-place{display:flex;gap:8px;align-items:center}.cb-place>b{flex:none;width:32px;color:var(--gold2);font:700 17px var(--d)}.cb-place .cb-f{flex:1;min-width:0}
+.cb-say{margin:-4px 0 8px;font-size:13px;color:var(--muted)}.cb-div{margin-top:12px}
+@media (pointer:coarse){.cb-grip{padding:14px 12px;margin:-12px -10px}.cb-wrap .ninput,.cb-foot select{font-size:16px!important}}
 @media (max-width:900px){
+  .cb-wrap{padding-top:20px;padding-bottom:calc(120px + env(safe-area-inset-bottom,0px))}
   .cb-grid{grid-template-columns:minmax(0,1fr)}
-  .cb-side{position:static;max-height:46vh}
+  .cb-pc,.cb-grip,.cb-bar [data-publish]{display:none}
+  .cb-mob{display:inline}
+  .cb-bar .ninput{flex:1 1 100%;order:-1}
+  .cb-status{flex:1 1 100%;order:5;min-height:20px}
+  .cb-wrap .ninput,.cb-foot select{font-size:16px!important}
+  .cb-foot select{flex:1 1 100%;min-height:44px}
+  .cb-ib{width:44px;height:44px}
+  .cb-sizes{flex-direction:column}
+  .cb-size span{flex:1}
+  .cb-side{position:fixed;inset:auto 0 0 0;z-index:60;height:86vh;height:86dvh;max-height:none;border-radius:20px 20px 0 0;border-bottom:0;padding:0 16px calc(24px + env(safe-area-inset-bottom,0px));
+    visibility:hidden;transform:translateY(100%);transition:transform .22s ease,visibility 0s .22s;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  .cb-side.open{visibility:visible;transform:none;transition:transform .22s ease}
+  .cb-sheeth{display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:2;background:var(--panel);padding:12px 0;margin-bottom:4px;font-size:16px}
+  .cb-shade{display:block;position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.65)}
+  .cb-shade[hidden]{display:none}
+  .cb-lock{overflow:hidden}
+  .cb-dock{display:flex;gap:10px;position:fixed;left:0;right:0;bottom:0;z-index:40;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));background:rgba(8,8,10,.96);border-top:1px solid var(--line2)}
+  .cb-dock .btn{flex:1;justify-content:center;text-align:center;padding:12px 10px;font-size:12px;letter-spacing:.06em}
+  body:has(#cardbuilder .cb-dock) .pfo-toast{bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 }
 @media (max-width:560px){
-  .cb-vs{grid-template-columns:minmax(0,1fr)}.cb-vs>em{justify-self:center}
+  .cb-vs{grid-template-columns:minmax(0,1fr);gap:4px}.cb-vs>em{justify-self:center}
 }
 """
 
@@ -6545,7 +6598,12 @@ CARDBUILDER_JS = r"""
   var NAMES = ['Main Card', 'Prelims', 'Early Prelims'];
   var S = null;          // the card, as shown
   var picked = null;     // fighter chosen by tapping (id)
+  var target = null;     // slot chosen by tapping ([fight, side]): the next fighter tapped goes there
+  var later = false;     // something changed during a drag: draw when it ends
+  var phone = window.matchMedia('(max-width:900px)');
   var undo = [], dirty = 0, sending = null, timer = null, drag = null, extra = [], filter = '', failed = false, gone = false;
+  var tab = 'f', ranks = null, ranksAt = 0, division = '';     // the side panel: fighters, rankings or titles
+  var best = {}, asked = '';                                   // best opponents, by fighter
 
   function get(q) {
     return fetch(API + q, { credentials: 'same-origin' }).then(function (r) { return r.json(); })
@@ -6557,7 +6615,7 @@ CARDBUILDER_JS = r"""
 
   // ---------- first screen ----------
   function start() {
-    S = null; picked = null; undo = []; dirty = 0; extra = []; filter = ''; failed = false; gone = false;
+    sheet(false); S = null; picked = null; target = null; undo = []; dirty = 0; extra = []; best = {}; asked = ''; filter = ''; failed = false; gone = false;
     clearTimeout(timer);
     if (draftId()) load(); else index();
   }
@@ -6578,9 +6636,29 @@ CARDBUILDER_JS = r"""
             '<button type="button" class="btn btn-ghost btn-sm" data-draft="' + s.id + '">OPEN</button>');
         }), 'None. Cards started here or with /createfights show up here for 3 days.') +
         box('SAVED CARDS', d.saved.map(function (s) {
-          return row(s.event, plural(s.fights) + ' · saved ' + s.at, '<button type="button" class="btn btn-ghost btn-sm" data-edit="' + s.id + '">EDIT</button>');
+          var where = { no: '🔒 Private until the DMs go out', shown: 'On the website', dms: 'On the website (DMs sent)', bets: 'On the website (betting opened)', vote: 'On the website (vote opened)' }[s.public];
+          texts[s.id] = s.text;
+          return row(s.event, plural(s.fights) + ' · saved ' + s.at + (where ? ' · ' + where : ''), '<div class="cb-btns">' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-copy="' + s.id + '">COPY TEXT</button>' +
+            (s.public === 'no' ? '<button type="button" class="btn btn-ghost btn-sm" data-show="' + s.id + '">SHOW NOW</button>' : s.public === 'shown' ? '<button type="button" class="btn btn-ghost btn-sm" data-hide="' + s.id + '">HIDE</button>' : '') +
+            '<button type="button" class="btn btn-ghost btn-sm" data-edit="' + s.id + '">EDIT</button></div>');
         }), 'No saved cards yet.') + '</div>';
     });
+  }
+  // ---------- copy the card as text, Main Event first ----------
+  var texts = {};
+  function copy(text) {
+    if (!text) return P.toast('No finished fights to copy yet.', 'bad');
+    function byHand() {
+      var d = document.createElement('dialog'); d.className = 'pfo-dialog cb-copy';
+      d.innerHTML = '<b>Copy this text</b><textarea class="ninput" readonly rows="12" aria-label="Card as text"></textarea><button type="button" class="btn btn-ghost btn-sm">CLOSE</button>';
+      d.querySelector('textarea').value = text;
+      d.querySelector('button').onclick = function () { d.close(); };
+      d.addEventListener('close', function () { d.remove(); });
+      document.body.appendChild(d); d.showModal(); d.querySelector('textarea').select();
+    }
+    if (!navigator.clipboard) return byHand();
+    navigator.clipboard.writeText(text).then(function () { P.toast('Card copied, Main Event first.', 'ok'); }, byHand);
   }
   function act(body, btn) {
     if (btn) btn.disabled = true;
@@ -6677,11 +6755,11 @@ CARDBUILDER_JS = r"""
       if (there === id) return false;
       S.bouts[i][s] = id; S.bouts[i][2] = 'auto';
       if (from) { S.bouts[from.i][from.s] = there; S.bouts[from.i][2] = 'auto'; }
-      picked = null;
+      picked = null; target = null;
     });
   }
   function takeOff(id) {
-    change(function () { var f = where(id); picked = null; if (!f) return; S.bouts[f.i][f.s] = null; S.bouts[f.i][2] = 'auto'; });
+    change(function () { var f = where(id); picked = null; target = null; if (!f) return; S.bouts[f.i][f.s] = null; S.bouts[f.i][2] = 'auto'; });
   }
   function moveFight(from, to) {
     if (to < 0 || to >= S.bouts.length || from === to) return;
@@ -6701,12 +6779,24 @@ CARDBUILDER_JS = r"""
   }
 
   // ---------- drawing ----------
+  // Only touches what really changed, so nothing jumps, flickers or closes an open menu.
+  function put(box, html) { if (box && box._html !== html) { box._html = html; box.innerHTML = html; } }
+  // On phones the fighter list is a sheet that slides up over the card.
+  function sheet(open) {
+    var side = el('cb-side'); if (!side) return;
+    open = !!open && phone.matches;
+    side.classList.toggle('open', open); el('cb-shade').hidden = !open;
+    document.documentElement.classList.toggle('cb-lock', open);
+    if (open) { side.scrollTop = 0; el('cb-shut').focus({ preventScroll: true }); }
+  }
+  function spotName(i) { return i === 0 ? 'Main Event' : i === 1 && S.sizes[0] > 1 ? 'Co-Main Event' : 'Fight ' + (i + 1); }
   function card(id, opts) {
     var f = S.fighters[id]; opts = opts || {};
     var sub = [f.rank, f.record, f.streak, f.weight].filter(Boolean).join(' · ');
     var pic = f.avatar ? '<img src="' + esc(f.avatar) + '" alt="" draggable="false">' : '<span class="cb-av">' + esc(f.name.slice(0, 1)) + '</span>';
     return '<button type="button" class="cb-f' + (picked === id ? ' sel' : '') + (opts.done ? ' done' : '') + '" data-f="' + id + '" data-k="' + (opts.k || 'l') + id +
       '" aria-pressed="' + (picked === id) + '">' + pic + '<span class="cb-n"><b>' + esc(f.name) + '</b><span>' + esc(sub) + '</span>' +
+      (opts.note ? '<span class="cb-why">' + esc(opts.note) + '</span>' : '') +
       (f.flags.length ? '<span class="cb-flag">⚠ ' + esc(f.flags.join(', ')) + '</span>' : '') + '</span>' +
       (opts.done ? '<span class="cb-tick" aria-hidden="true">✓</span>' : '<span class="cb-grip" aria-hidden="true">⠿</span>') + '</button>';
   }
@@ -6716,18 +6806,26 @@ CARDBUILDER_JS = r"""
       '<span class="cb-status" id="cb-status" role="status">Live · all saved</span>' +
       '<button type="button" class="btn btn-ghost btn-sm" data-undo>UNDO</button>' +
       '<button type="button" class="btn btn-ghost btn-sm" data-auto>MATCH THE REST</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-copy>COPY TEXT</button>' +
       '<button type="button" class="btn btn-gold btn-sm" data-publish>SAVE CARD</button></div>' +
-      '<div class="cb-grid"><aside class="cb-side" id="cb-side" aria-label="Fighters"><p class="cb-live" id="cb-live"></p>' +
+      '<div class="cb-shade" id="cb-shade" data-shut hidden></div>' +
+      '<div class="cb-grid"><aside class="cb-side" id="cb-side" aria-label="Fighters"><div class="cb-sheeth"><b id="cb-what"></b><button type="button" class="cb-ib" id="cb-shut" data-shut aria-label="Close">×</button></div>' +
+      '<div id="cb-off"></div><p class="cb-live" id="cb-live"></p>' +
+      '<div class="cb-tabs" id="cb-tabs"></div>' +
       '<input class="ninput" id="cb-find" type="search" placeholder="Find or add a fighter" aria-label="Find or add a fighter" autocomplete="off">' +
       '<div id="cb-lists"></div></aside><div><div class="cb-sizes" id="cb-sizes" role="group" aria-label="Number of fights"></div><div id="cb-card"></div>' +
-      '<p class="note">Drag a fighter onto the card, or tap one and then tap a slot. Drag the ⠿ next to a fight to move it. ' +
-      'Saving puts the card in the records. If no other event is coming up, it also shows on the home page. Nobody gets a DM until you use /dmlivecard or /dmfightnight.</p>' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-discard>THROW AWAY DRAFT</button></div></div>';
+      '<p class="note"><span class="cb-pc">Drag a fighter onto the card, or click a slot and then a fighter. Drag the ⠿ next to a fight to move it. </span>' +
+      '<span class="cb-mob">Tap a slot to pick a fighter. Use the arrows to move a fight. </span>' +
+      'Saving keeps the card private. It shows on the website once you send the DMs from the <a href="/eventdesk">event desk</a> (or with /dmlivecard or /dmfightnight, using the same event name), or if you open its betting or vote. You can also show it yourself from ALL CARDS.</p>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-discard>THROW AWAY DRAFT</button></div></div>' +
+      '<div class="cb-dock"><button type="button" class="btn btn-ghost" data-sheet id="cb-dock"></button><button type="button" class="btn btn-gold" data-publish>SAVE CARD</button></div>';
     el('cb-event').value = S.event;
     el('cb-find').value = filter;
   }
   function draw() {
     if (!S || !el('cb-card')) return;
+    if (drag) { later = true; return; }
+    if (target && target[0] >= S.bouts.length) target = null;
     var active = document.activeElement, focusKey = active && active.getAttribute && active.getAttribute('data-k');
     var name = el('cb-event');
     if (active !== name) name.value = S.event;
@@ -6739,41 +6837,123 @@ CARDBUILDER_JS = r"""
 
     var live = el('cb-live');
     live.className = 'cb-live' + (S.session && S.session.open ? '' : ' off');
-    live.innerHTML = '<i aria-hidden="true"></i>' + (S.session
+    put(live, '<i aria-hidden="true"></i>' + (S.session
       ? '<span><b>' + S.signed.length + '</b> signed up · ' + esc(S.session.title) + ' sign-ups ' + (S.session.open ? 'open, updating live' : 'closed') + '</span>'
-      : '<span>No sign-up list on this card. Search to add fighters.</span>');
+      : '<span>No sign-up list on this card. Search to add fighters.</span>'));
 
     var found = extra.filter(function (id) { return !on[id] && S.signed.indexOf(id) < 0; });
     function list(ids, done, none) { return ids.filter(match).map(function (id) { return card(id, { done: done }); }).join('') || '<p class="muted">' + none + '</p>'; }
-    el('cb-lists').innerHTML =
+    var there = target && S.bouts[target[0]][target[1]];
+    put(el('cb-what'), target ? spotName(target[0]) + ': pick a fighter' : 'Fighters');
+    put(el('cb-off'), there ? '<button type="button" class="btn btn-ghost btn-sm" data-takeoff="' + there + '">TAKE ' + esc(S.fighters[there].name) + ' OFF</button>' : '');
+    put(el('cb-dock'), picked ? 'CANCEL ' + esc(S.fighters[picked].name) : 'FIGHTERS · ' + off.length + ' LEFT');
+    put(el('cb-tabs'), [['f', 'FIGHTERS'], ['r', 'RANKINGS'], ['t', 'TITLES']].map(function (t) {
+      return '<button type="button" data-tab="' + t[0] + '" data-k="tab' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join(''));
+    if (tab !== 'f') put(el('cb-lists'), panel(on, match));
+    else put(el('cb-lists'), opponents(on, q) +
       (q && found.length ? '<h3 class="cb-h">NOT SIGNED UP</h3><div class="cb-list">' + found.map(function (id) { return card(id); }).join('') + '</div>' : '') +
       '<h3 class="cb-h"><span>NOT FIGHTING</span><span>' + off.length + '</span></h3><div class="cb-list" data-off>' +
       list(off, false, q ? 'No match.' : S.signed.length ? 'Everyone has a fight.' : 'Nobody yet.') + '</div>' +
-      '<h3 class="cb-h"><span>FIGHTING</span><span>' + fighting.length + '</span></h3><div class="cb-list">' + list(fighting, true, q ? 'No match.' : 'Nobody yet.') + '</div>';
+      '<h3 class="cb-h"><span>FIGHTING</span><span>' + fighting.length + '</span></h3><div class="cb-list">' + list(fighting, true, q ? 'No match.' : 'Nobody yet.') + '</div>');
 
-    el('cb-sizes').innerHTML = NAMES.map(function (n, k) {
+    put(el('cb-sizes'), NAMES.map(function (n, k) {
       return '<div class="cb-size"><span>' + n + '</span><button type="button" class="cb-ib" data-size="' + k + '" data-by="-1" data-k="s-' + k + '" aria-label="One fewer fight on the ' + n + '"' +
         (S.sizes[k] ? '' : ' disabled') + '>−</button><output>' + S.sizes[k] + '</output><button type="button" class="cb-ib" data-size="' + k + '" data-by="1" data-k="s+' + k + '" aria-label="One more fight on the ' + n + '">+</button></div>';
-    }).join('');
+    }).join(''));
 
-    var i = 0;
-    el('cb-card').innerHTML = NAMES.map(function (n, k) {
+    var i = 0, rows = [];
+    put(el('cb-card'), NAMES.map(function (n, k) {
       if (!S.sizes[k]) return '';
-      var html = '', ready = 0;
-      for (var x = 0; x < S.sizes[k]; x++, i++) { html += fight(i, k); if (S.bouts[i][0] && S.bouts[i][1]) ready++; }
-      return '<section class="cb-sec" aria-label="' + n + '"><h2 class="d">' + n.toUpperCase() + '<span>' + ready + ' of ' + S.sizes[k] + '</span></h2>' + html + '</section>';
-    }).join('') || '<p class="muted">Add some fights with the + buttons above.</p>';
+      var html = '';
+      for (var x = 0; x < S.sizes[k]; x++, i++) { rows.push(fight(i, k)); html += '<div id="cb-row' + i + '"></div>'; }
+      return '<section class="cb-sec" aria-label="' + n + '"><h2 class="d">' + n.toUpperCase() + '<span id="cb-n' + k + '"></span></h2>' + html + '</section>';
+    }).join('') || '<p class="muted">Add some fights with the + buttons above.</p>');
+    rows.forEach(function (html, at) { put(el('cb-row' + at), html); });
+    var from = 0;
+    S.sizes.forEach(function (size, k) {
+      put(el('cb-n' + k), S.bouts.slice(from, from + size).filter(function (b) { return b[0] && b[1]; }).length + ' of ' + size); from += size;
+    });
 
     root.classList.toggle('cb-picking', !!picked);
     root.querySelector('[data-undo]').disabled = !undo.length;
     if (focusKey) { var again = root.querySelector('[data-k="' + focusKey + '"]'); if (again) again.focus({ preventScroll: true }); }
   }
+  // Everyone in the rankings, or the title fights worth making. Any of them can be put on the card.
+  function panel(on, match) {
+    if (!ranks) return '<p class="muted">Loading…</p>';
+    function person(id, k, note) {
+      return card(id, { k: k, done: on[id], note: [note, on[id] ? 'On the card' : S.session ? S.signed.indexOf(id) < 0 ? 'Not signed up' : 'Signed up' : ''].filter(Boolean).join(' · ') });
+    }
+    if (tab === 't') {
+      return (ranks.alerts.map(function (a, n) {
+        return '<h3 class="cb-h">' + esc(a.title) + '</h3><p class="cb-say">' + esc(a.text) + '</p><div class="cb-list">' + a.ids.filter(match).map(function (id) { return person(id, 't' + n + '-'); }).join('') + '</div>';
+      }).join('') || '<p class="muted">No title fights are overdue.</p>') +
+        (ranks.waiting.length ? '<h3 class="cb-h">WAITING LONGEST FOR A FIGHT</h3><div class="cb-list">' + ranks.waiting.filter(function (w) { return match(w.id); }).map(function (w) { return person(w.id, 'w', w.text); }).join('') + '</div>' : '');
+    }
+    if (!ranks.divisions.length) return '<p class="muted">Nobody is ranked yet.</p>';
+    var all = !!filter.trim();
+    if (!ranks.divisions.some(function (d) { return d.name === division; })) division = ranks.divisions[0].name;
+    var html = ranks.divisions.map(function (d) {
+      if (!all && d.name !== division) return '';
+      var rows = d.rows.filter(function (r) { return match(r.id); });
+      return rows.length ? '<h3 class="cb-h">' + esc(d.name.toUpperCase()) + '</h3><div class="cb-list">' + rows.map(function (r) { return '<div class="cb-place"><b>' + r.place + '</b>' + person(r.id, 'r') + '</div>'; }).join('') + '</div>' : '';
+    }).join('');
+    return (all ? '' : '<select class="ninput cb-div" data-division data-k="div" aria-label="Division">' + ranks.divisions.map(function (d) {
+      return '<option' + (d.name === division ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select>') + (html || '<p class="muted">No match.</p>');
+  }
+  function openTab(name) {
+    tab = name;
+    var who = target && S.bouts[target[0]][1 - target[1]] || picked;
+    if (who && S.fighters[who].weight) division = S.fighters[who].weight;
+    draw();
+    if (name === 'f' || (ranks && Date.now() - ranksAt < 60000)) return;
+    ranksAt = Date.now();
+    get('?rankings=1').then(function (d) {
+      if (!S) return;
+      if (!d.ok) { ranksAt = 0; tab = 'f'; P.toast(d.message, 'bad'); return draw(); }
+      Object.keys(d.fighters).forEach(function (id) { if (!S.fighters[id]) S.fighters[id] = d.fighters[id]; });
+      ranks = d; draw();
+    });
+  }
+  // The five best opponents for the fighter who's picked, or who's waiting in the chosen slot's fight.
+  function opponents(on, q) {
+    var who = (target && S.bouts[target[0]][1 - target[1]]) || picked;
+    if (!who || q) return '';
+    var key = who + '.' + S.signed.length, id = S.id;
+    if (!best[key]) {
+      if (asked !== key) {
+        asked = key;
+        get('?draft=' + id + '&opponents=' + who).then(function (d) {
+          if (!S || S.id !== id) return;
+          if (!d.ok) { asked = ''; return; }
+          Object.keys(d.fighters).forEach(function (f) { if (!S.fighters[f]) S.fighters[f] = d.fighters[f]; });
+          best[key] = d.best; draw();
+        });
+      }
+      return '<h3 class="cb-h">BEST OPPONENTS FOR ' + esc(S.fighters[who].name.toUpperCase()) + '</h3><p class="muted">Working it out…</p>';
+    }
+    var spot = where(who), full = !target && spot && S.bouts[spot.i][1 - spot.s];
+    var list = best[key].filter(function (b) { return !on[b.id]; }).slice(0, 5);
+    return '<h3 class="cb-h">BEST OPPONENTS FOR ' + esc(S.fighters[who].name.toUpperCase()) + '</h3>' + (list.map(function (b) {
+      return '<div class="cb-best">' + card(b.id, { k: 'b', note: b.why.join(' · ') + ' · ' + S.fighters[who].name + ' wins ' + b.chance + '%' }) +
+        '<button type="button" class="btn btn-gold btn-sm" data-add="' + b.id + '" data-for="' + who + '" aria-label="' + (full ? 'Swap in ' : 'Add ') + esc(S.fighters[b.id].name) + '">' + (full ? 'SWAP IN' : 'ADD') + '</button></div>';
+    }).join('') || '<p class="muted">Nobody else on the list is free.</p>');
+  }
+  function addAgainst(who, id) {
+    var spot = where(who);
+    sheet(false);
+    if (spot) return place(id, spot.i, 1 - spot.s);
+    for (var i = 0; i < S.bouts.length; i++) if (!S.bouts[i][0] && !S.bouts[i][1]) {
+      return change(function () { S.bouts[i] = [who, id, 'auto']; picked = null; target = null; });
+    }
+    P.toast('No empty fight left. Add one with the + buttons first.', 'bad');
+  }
   function fight(i, k) {
     var b = S.bouts[i], a = b[0], c = b[1], check = S.checks[a + '-' + c], foot = '';
     var label = i === 0 ? 'MAIN EVENT' : i === 1 && k === 0 ? 'CO-MAIN EVENT' : 'FIGHT ' + (i + 1);
     function slot(s) {
-      return '<div class="cb-slot" data-slot="' + i + '-' + s + '">' + (b[s] ? card(b[s], { k: 'c' })
-        : '<button type="button" class="cb-empty" data-k="e' + i + '-' + s + '">' + (picked ? 'Put here' : 'Drop a fighter here') + '</button>') + '</div>';
+      return '<div class="cb-slot' + (target && target[0] === i && target[1] === s ? ' target' : '') + '" data-slot="' + i + '-' + s + '">' + (b[s] ? card(b[s], { k: 'c' })
+        : '<button type="button" class="cb-empty" data-k="e' + i + '-' + s + '">' + (picked ? 'Put here' : phone.matches ? '+ Pick a fighter' : 'Drop or click to pick') + '</button>') + '</div>';
     }
     if (a && c) {
       foot = '<div class="cb-foot"><select data-weight="' + i + '" data-k="w' + i + '" aria-label="Weight class for fight ' + (i + 1) + '">' +
@@ -6793,13 +6973,26 @@ CARDBUILDER_JS = r"""
 
   // ---------- tapping ----------
   root.addEventListener('click', function (e) {
-    var t = e.target.closest('button'); if (!t) return;
+    var t = e.target.closest('button,[data-shut]'); if (!t) return;
     function v(n) { return t.getAttribute('data-' + n); }
     if (v('home') !== null) { save().then(function (ok) { if (ok || !S || gone || confirm('Your last change isn\'t saved. Leave anyway?')) go(0); }); return; }
     if (v('open') !== null) return act({ action: 'open', type: v('open') }, t);
     if (v('draft') !== null) return go(v('draft'));
     if (v('edit') !== null) return act({ action: 'edit', card: v('edit') }, t);
+    if (v('copy')) return copy(texts[v('copy')]);
+    if (v('show') !== null || v('hide') !== null) {
+      var show = v('show') !== null;
+      if (show && !confirm('Show this card on the website now, before the DMs? Everyone will be able to see the fights.')) return;
+      t.disabled = true;
+      P.post(API, { action: 'show', card: show ? v('show') : v('hide'), show: show }).then(function (d) { P.toast(d.message, d.ok ? 'ok' : 'bad'); if (d.ok) index(); else t.disabled = false; });
+      return;
+    }
+    if (v('shut') !== null) { target = null; sheet(false); draw(); return; }
+    if (v('sheet') !== null) { if (picked) picked = null; else { target = null; sheet(true); } draw(); return; }
     if (!S || gone) return;
+    if (v('tab')) return openTab(v('tab'));
+    if (v('add')) return addAgainst(v('for'), v('add'));
+    if (v('takeoff') !== null) { sheet(false); return takeOff(v('takeoff')); }
     if (v('size') !== null) return resize(Number(v('size')), Number(v('by')));
     if (v('move') !== null) return moveFight(Number(v('move')), Number(v('move')) + Number(v('by')));
     if (v('clear') !== null) return change(function () { S.bouts[Number(v('clear'))] = [null, null, null]; });
@@ -6807,6 +7000,7 @@ CARDBUILDER_JS = r"""
       if (undo.length) { var old = JSON.parse(undo.pop()); S.bouts = old[0]; S.sizes = old[1]; touched(); draw(); }
       return;
     }
+    if (v('copy') !== null) { if (!dirty && !sending) copy(S.text); else save().then(function (ok) { if (ok && S) copy(S.text); }); return; }
     if (v('auto') !== null) {
       t.disabled = true;
       save().then(function (ok) { return ok && P.post(API, { action: 'auto', draft: S.id, rev: S.rev }); }).then(function (d) {
@@ -6829,18 +7023,28 @@ CARDBUILDER_JS = r"""
       return;
     }
     var slot = t.closest('[data-slot]'), id = v('f');
-    if (slot && picked && picked !== id) { var p = slot.getAttribute('data-slot').split('-'); return place(picked, Number(p[0]), Number(p[1])); }
-    if (id) {
-      if (t.classList.contains('done')) {
-        var w = where(id), box = w && root.querySelector('[data-fight="' + w.i + '"]');
-        if (box) box.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        return;
-      }
-      picked = picked === id ? null : id; draw();
+    if (slot) {
+      var p = slot.getAttribute('data-slot').split('-').map(Number);
+      if (picked && picked !== id) return place(picked, p[0], p[1]);
+      if (id && !phone.matches) { picked = picked === id ? null : id; target = null; draw(); return; }
+      var same = target && target[0] === p[0] && target[1] === p[1];
+      picked = null; target = same ? null : p; draw();
+      if (target) sheet(true);
+      return;
     }
+    if (!id) return;
+    if (target) { sheet(false); var spot = target; target = null; if (S.bouts[spot[0]][spot[1]] === id) draw(); else place(id, spot[0], spot[1]); return; }
+    if (t.classList.contains('done')) {
+      sheet(false);
+      var w = where(id), box = w && root.querySelector('[data-fight="' + w.i + '"]');
+      if (box) box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    picked = picked === id ? null : id; sheet(false); draw();
   });
   root.addEventListener('change', function (e) {
     var i = e.target.getAttribute('data-weight');
+    if (e.target.hasAttribute('data-division')) { division = e.target.value; draw(); }
     if (i !== null && S) change(function () { S.bouts[Number(i)][2] = e.target.value || null; });
   });
 
@@ -6865,14 +7069,14 @@ CARDBUILDER_JS = r"""
   });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape' || !S) return;
-    if (drag) stop(false); else if (picked) { picked = null; draw(); }
+    if (drag) stop(false); else if (picked || target) { picked = null; target = null; sheet(false); draw(); }
   });
 
   // ---------- drag and drop (mouse, pen and touch) ----------
   root.addEventListener('pointerdown', function (e) {
-    if (!S || gone || drag || e.button) return;
+    if (!S || gone || drag || e.button || phone.matches) return;
     var grip = e.target.closest('[data-grip]'), f = e.target.closest('.cb-f:not(.done)');
-    // On a phone only the ⠿ drags, so the lists can still be scrolled.
+    // Phones tap instead. On a touch tablet only the ⠿ drags, so the lists can still be scrolled.
     if (!grip && (!f || (e.pointerType === 'touch' && !e.target.closest('.cb-grip')))) return;
     drag = { id: f && f.getAttribute('data-f'), fight: grip ? Number(grip.getAttribute('data-grip')) : null, x: e.clientX, y: e.clientY, pointer: e.pointerId, from: f || grip.closest('.cb-fight') };
     if (e.pointerType !== 'mouse') e.preventDefault();
@@ -6892,7 +7096,7 @@ CARDBUILDER_JS = r"""
       document.body.classList.add('cb-dragging');
       drag.scroll = setInterval(function () {
         var edge = 70, dy = drag.cy < edge ? -14 : drag.cy > innerHeight - edge ? 14 : 0;
-        if (dy) { scrollBy(0, dy); aim(); }
+        if (dy) { scrollBy({ top: dy, behavior: 'instant' }); aim(); }
       }, 16);
     }
     drag.cx = e.clientX; drag.cy = e.clientY;
@@ -6903,15 +7107,16 @@ CARDBUILDER_JS = r"""
     var under = document.elementFromPoint(drag.cx, drag.cy);
     var over = under && (drag.id ? under.closest('[data-slot],[data-off]') : under.closest('[data-fight]'));
     // Dropping anywhere on the fighter list takes someone off the card.
-    if (drag.id && !over && under && under.closest('#cb-side')) over = root.querySelector('[data-off]');
+    if (drag.id && !over && under && under.closest('#cb-side')) over = el('cb-lists');
     if (over !== drag.over) { if (drag.over) drag.over.classList.remove('over'); if (over) over.classList.add('over'); drag.over = over; }
   }
   function stop(drop) {
     var d = drag; drag = null; if (!d) return;
     clearInterval(d.scroll); document.body.classList.remove('cb-dragging');
     if (d.over) d.over.classList.remove('over');
+    if (d.ghost) d.ghost.remove();
+    if (later) { later = false; draw(); }
     if (!d.ghost) return;
-    d.ghost.remove();
     // The click that follows a drag isn't a tap.
     function eat(e) { e.stopPropagation(); e.preventDefault(); }
     window.addEventListener('click', eat, true); setTimeout(function () { window.removeEventListener('click', eat, true); }, 0);
@@ -6924,8 +7129,357 @@ CARDBUILDER_JS = r"""
   document.addEventListener('pointercancel', function (e) { if (drag && e.pointerId === drag.pointer) stop(false); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && S) poll(); });
   window.addEventListener('popstate', start);
+  phone.addEventListener('change', function () { sheet(false); target = null; draw(); });
 
   P.onMe(start);
+})();
+"""
+
+
+DESK_CSS = r"""
+/* ---------- event desk, sign-up DMs, warnings (Moderator+) ---------- */
+.sd-wrap{padding-top:36px;padding-bottom:100px}
+.sd-g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-bottom:14px}
+.sd-row{display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line)}
+.sd-row:first-child{border-top:0}
+.sd-row .sd-t{flex:1 1 200px;min-width:0}.sd-t b,.sd-t span{display:block;overflow-wrap:anywhere}.sd-t span{font-size:13px;color:var(--muted)}
+.sd-row img,.sd-av{width:36px;height:36px;border-radius:50%;flex:none;object-fit:cover;background:#1C1C21;display:grid;place-items:center;font-weight:700;color:var(--muted)}
+.sd-row input[type=checkbox],.sd-check input{width:22px;height:22px;accent-color:var(--gold);flex:none;margin:0}
+.sd-row label.sd-t{cursor:pointer}
+.sd-num{font:700 26px/1 var(--d);color:var(--gold2);min-width:30px}
+.sd-vs{font:700 21px/1.15 var(--d)!important;letter-spacing:.02em}
+.sd-tag{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:3px 9px;background:#1D1D23;color:#CFCFD6}
+.sd-tag.ok{background:rgba(61,214,140,.14);color:#5FE3A4}.sd-tag.bad{background:rgba(229,72,77,.16);color:#FF9A9D}.sd-tag.go{background:rgba(201,162,74,.16);color:var(--gold2)}
+.sd-bar{height:8px;border-radius:9px;background:#24242A;overflow:hidden}.sd-bar i{display:block;height:100%;background:var(--gold);transition:width .3s}
+.sd-form{display:flex;flex-direction:column;gap:14px}
+.sd-f{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted);font-weight:600}
+.sd-f .ninput,.sd-find{flex:none;width:100%;min-height:44px;font-size:16px}
+.sd-pick{border:0;margin:0;padding:0;min-width:0}.sd-pick legend{font-size:13px;color:var(--muted);font-weight:600;margin-bottom:8px;padding:0}
+.sd-opts{display:flex;flex-wrap:wrap;gap:8px}
+.sd-opts label{position:relative;cursor:pointer}.sd-opts input{position:absolute;opacity:0;inset:0;width:100%;height:100%;cursor:pointer}
+.sd-opts span{display:inline-flex;align-items:center;min-height:44px;padding:6px 16px;border:1px solid var(--line2);border-radius:999px;font-size:14px;font-weight:600}
+.sd-opts input:checked+span{border-color:var(--gold);background:rgba(201,162,74,.14);color:var(--gold2)}.sd-opts input:focus-visible+span{outline:2px solid var(--gold);outline-offset:2px}
+.sd-check{display:flex;gap:10px;align-items:center;font-size:14px}
+.sd-dlg{max-height:calc(100dvh - 32px);overflow:auto}.sd-dlg>form{padding:22px;display:flex;flex-direction:column;gap:16px}.sd-dlg h2{outline:0;margin:0;font:700 26px/1.1 var(--d)}
+.sd-dlg p{margin:0}.sd-end{display:flex;gap:10px;flex-wrap:wrap}.sd-end .btn{flex:1 1 auto;justify-content:center}
+.sd-dm{border-left:4px solid var(--gold);background:#2B2D31;color:#DBDEE1;border-radius:6px;padding:14px;font-size:14px;overflow-wrap:anywhere}
+.sd-dm small{display:block;font-weight:600;margin-bottom:6px}.sd-dm b.sd-h{display:block;color:#fff;font-size:16px;margin-bottom:6px}.sd-dm p{margin:0 0 10px;white-space:pre-line}.sd-dm p:last-child{margin:0}
+.sd-dbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.sd-dbs span{background:#4E5058;color:#fff;border-radius:6px;padding:7px 13px;font-size:14px;font-weight:600}.sd-dbs span:first-child{background:#248046}
+.sd-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.sd-tabs button{min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid var(--line2);background:none;color:var(--muted);font:600 14px Inter,sans-serif;cursor:pointer}
+.sd-tabs button[aria-pressed=true]{border-color:var(--gold);color:var(--gold2)}
+.sd-found{display:flex;flex-direction:column;gap:6px}.sd-found button{min-height:44px;text-align:left;padding:8px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--panel2);color:var(--text);font:600 14px Inter,sans-serif;cursor:pointer}
+.sd-found button:hover,.sd-found button.on{border-color:var(--gold)}
+@media(max-width:600px){.sd-row>.btn{flex:1 1 auto;justify-content:center}}
+"""
+
+DESK_JS = r"""
+(function () {
+  // ---- event desk, sign-up DMs and warnings (Moderator+) ----
+  var root = document.getElementById('eventdesk') || document.getElementById('signupdms') || document.getElementById('discipline');
+  if (!root) return;
+  var P = window.PFO, esc = P.esc, API = '/api/' + root.id, timer = null, drawn = '';
+
+  function get(q) {
+    return fetch(API + (q || ''), { credentials: 'same-origin' }).then(function (r) { return r.json(); })
+      .catch(function () { return { ok: false, offline: true, message: 'No connection. Trying again…' }; });
+  }
+  function put(html) { if (html !== drawn) { drawn = html; root.innerHTML = html; } }
+  function btn(label, data, look) { return '<button type="button" class="btn btn-sm ' + (look || 'btn-ghost') + '" ' + data + '>' + label + '</button>'; }
+  function box(title, html) { return '<section class="pbox"><h2 class="pbox-h">' + title + '</h2><div>' + html + '</div></section>'; }
+  function pic(f) { return f.avatar ? '<img src="' + esc(f.avatar) + '" alt="">' : '<span class="sd-av">' + esc(f.name.slice(0, 1)) + '</span>'; }
+  function tag(text, look) { return '<span class="sd-tag ' + (look || '') + '">' + esc(text) + '</span>'; }
+  function many(n, one) { return n + ' ' + one + (n === 1 ? '' : 's'); }
+  function day(at) { return new Date(at * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); }
+  function moment(at) { return new Date(at * 1000).toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }); }
+
+  // A Discord message, as it will look.
+  function words(text) {
+    return esc(text).replace(/ ?\(&lt;t:\d+:R&gt;\)/g, '').replace(/&lt;t:(\d+)(:\w)?&gt;/g, function (all, at) { return moment(Number(at)); })
+      .replace(/ ?\(?&lt;@!?\d+&gt;\)?/g, '').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  }
+  function message(m, buttons) {
+    return '<div><div class="sd-dm"><small>' + esc(m.author) + '</small><b class="sd-h">' + words(m.title) + '</b><p>' + words(m.text) + '</p>' +
+      m.fields.map(function (f) { return '<p><b>' + words(f[0]) + '</b>\n' + words(f[1]) + '</p>'; }).join('') + '</div>' +
+      (buttons.length ? '<div class="sd-dbs">' + buttons.map(function (b) { return '<span>' + esc(b) + '</span>'; }).join('') + '</div>' : '') + '</div>';
+  }
+
+  // A box on top of the page. ok(form) sends it: the box only closes if that worked.
+  function ask(title, html, go, ok, look) {
+    var d = document.createElement('dialog'); d.className = 'pfo-dialog sd-dlg';
+    d.innerHTML = '<form method="dialog"><h2 tabindex="-1" autofocus>' + esc(title) + '</h2>' + html + '<p class="cb-warn" role="alert" hidden></p><div class="sd-end">' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-close>' + (go ? 'NOT NOW' : 'CLOSE') + '</button>' + (go ? '<button class="btn btn-sm ' + (look || 'btn-gold') + '">' + esc(go) + '</button>' : '') + '</div></form>';
+    var form = d.querySelector('form'), bad = d.querySelector('[role=alert]');
+    d.querySelector('[data-close]').onclick = function () { d.close(); };
+    d.addEventListener('close', function () { d.remove(); });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (!ok) return;
+      var send = ok(form), main = form.querySelector('.sd-end button:last-child');
+      if (typeof send === 'string') { bad.textContent = send; bad.hidden = false; return; }
+      main.disabled = true; bad.hidden = true;
+      send.then(function (r) {
+        main.disabled = false;
+        if (r.ok) { d.close(); if (r.message) P.toast(r.message, 'ok'); load(); if (r.after) r.after(); }
+        else { bad.textContent = r.message; bad.hidden = false; if (/newest card|already/.test(r.message)) load(); }
+      });
+    });
+    document.body.appendChild(d); d.showModal();
+    return d;
+  }
+  function choice(name, title, options, on) {
+    return '<fieldset class="sd-pick"><legend>' + esc(title) + '</legend><div class="sd-opts">' + options.map(function (o) {
+      return '<label><input type="radio" name="' + name + '" value="' + esc(o[0]) + '"' + (o[0] === on ? ' checked' : '') + '><span>' + esc(o[1]) + '</span></label>';
+    }).join('') + '</div></fieldset>';
+  }
+  function tick(name, text) { return '<label class="sd-check"><input type="checkbox" name="' + name + '" checked>' + esc(text) + '</label>'; }
+  function picked(form, name) { var x = form.querySelector('[name="' + name + '"]:checked'); return x ? x.value : ''; }
+  // Find a member by typing. The chosen one ends up in form.dataset.who.
+  function finder(label) {
+    return '<label class="sd-f sd-find-l">' + esc(label) + '<input class="ninput sd-find" type="search" autocomplete="off" placeholder="Type a name"></label><div class="sd-found" role="group" aria-label="Members found"></div>';
+  }
+  function find(form, only, then) {
+    var input = form.querySelector('.sd-find'), list = form.querySelector('.sd-found'), n = 0;
+    input.addEventListener('input', function () {
+      var mine = ++n, q = input.value.trim(); delete form.dataset.who;
+      if (q.length < 2) { list.innerHTML = ''; return; }
+      setTimeout(function () {
+        if (mine !== n) return;
+        fetch('/api/members?' + (only ? 'fighters=1&' : '') + 'q=' + encodeURIComponent(q), { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+          if (mine !== n) return;
+          list.innerHTML = (d.results || []).map(function (m) { return '<button type="button" data-id="' + m.id + '">' + esc(m.name) + '</button>'; }).join('') || '<p class="muted">Nobody found.</p>';
+        }).catch(function () {});
+      }, 250);
+    });
+    list.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-id]'); if (!b) return;
+      form.dataset.who = b.getAttribute('data-id'); input.value = b.textContent; n++; b.className = 'on'; list.innerHTML = b.outerHTML;
+      if (then) then(form.dataset.who);
+    });
+  }
+
+  // ==================== event desk ====================
+  var S = null, I = null;
+  function cardId() { return Number(new URLSearchParams(location.search).get('card')) || 0; }
+  function open(id) { history.pushState(null, '', '/eventdesk' + (id ? '?card=' + id : '')); S = null; load(); }
+  function deskIndex(d) {
+    I = d;
+    put('<div class="sd-g2">' + box('SEND THE CARD DMS', d.cards.length ?
+      '<form class="sd-form" id="sd-send"><label class="sd-f">Card<select class="ninput" name="saved">' + d.cards.map(function (c) {
+        return '<option value="' + c.id + '">' + esc(c.event) + ' (' + many(c.fights, 'fight') + ')</option>'; }).join('') + '</select></label>' +
+      choice('kind', 'Send as', [['live_card', 'Live Card'], ['fight_night', 'Fight Night']], d.cards[0].kind) +
+      '<label class="sd-f">Date and UK time (for a Fight Night, the deadline)<input class="ninput" name="when" placeholder="09/01/2027 20:00" autocomplete="off"></label>' +
+      '<p class="muted">You\'ll see the DM before anything is sent.</p><div><button class="btn btn-gold btn-sm">SEE THE DM</button></div></form>' :
+      '<p class="muted">No saved card is waiting. Make one in the <a href="/cardbuilder">card builder</a> first.</p>') +
+      box('CARDS ALREADY SENT', d.notices.map(function (n) {
+        return '<div class="sd-row"><div class="sd-t"><b>' + esc(n.name) + '</b><span>' + esc(n.kind) + (n.when ? ' · ' + day(n.when) : '') + '</span></div>' + btn('OPEN', 'data-open="' + n.id + '"') + '</div>';
+      }).join('') || '<p class="muted">None in the last 30 days.</p>') + '</div>');
+  }
+  function preview(form) {
+    var data = { saved: form.saved.value, kind: picked(form, 'kind'), when: form.when.value.trim() };
+    var b = form.querySelector('button'); b.disabled = true;
+    P.post(API, Object.assign({ action: 'preview' }, data)).then(function (r) {
+      b.disabled = false;
+      if (!r.ok) return P.toast(r.message, 'bad');
+      ask('Send ' + r.count + ' DMs?', '<p class="muted">This is what ' + esc(r.to) + ' gets. Everyone\'s shows their own opponent and place on the card.</p>' + message(r.embed, r.button ? [r.button] : []) +
+        (r.missing.length ? '<p class="cb-warn">⚠ Not in the server, so they won\'t get one: ' + esc(r.missing.join(', ')) + '</p>' : '') +
+        '<p class="muted">The card also goes public on the website.</p>', 'SEND ' + r.count + ' DMS', function () {
+        return P.post(API, Object.assign({ action: 'send' }, data)).then(function (x) { if (x.ok) x.after = function () { open(x.card); }; return x; });
+      });
+    });
+  }
+  function desk(d) {
+    S = d;
+    var all = Object.keys(d.fighters).map(function (id) { return d.fighters[id]; }).filter(function (f) { return !f.off; });
+    var failed = all.filter(function (f) { return f.dm !== 'sent'; }), waiting = all.filter(function (f) { return !f.in; });
+    function names(list) { return esc(list.map(function (f) { return f.name; }).join(', ')); }
+    function bar(n) { return '<div class="sd-bar"><i style="width:' + (d.total ? Math.round(100 * n / d.total) : 0) + '%"></i></div>'; }
+    put('<p>' + btn('← ALL CARDS', 'data-open="0"') + '</p><h2 class="d h-m">' + esc(d.name) + '</h2><p class="muted">' + (d.when ? esc(moment(d.when)) : esc(d.when_text)) + '</p><div class="sd-g2">' +
+      box('DMS: ' + d.sent + ' OF ' + d.total, bar(d.sent) + (d.sending ? '<p class="muted" role="status">Sending now…</p>' : failed.length ?
+        '<p>' + tag('Not delivered', 'bad') + ' ' + names(failed) + '</p><p class="muted">Their DMs are probably closed, so tell them another way or try again.</p>' + btn('TRY AGAIN', 'data-do="resend"') : '<p class="muted">Everyone has theirs.</p>')) +
+      (d.live ? box('CHECK-IN: ' + d.in + ' OF ' + d.total, bar(d.in) + (waiting.length ? '<p><b>Waiting for</b><br>' + names(waiting) + '</p>' +
+        (d.active && !d.sending ? btn('REMIND THE ' + waiting.length + ' WHO HAVEN\'T', 'data-do="remind"') : '') : '<p class="muted">Everyone has checked in.</p>')) : '') + '</div>' +
+      box('THE CARD', d.fights.map(function (f, i) {
+        var a = d.fighters[f.a], b = d.fighters[f.b], left = [a, b].filter(function (x) { return !x.in; });
+        return '<div class="sd-row"><span class="sd-num">' + (i + 1) + '</span><div class="sd-t"><b class="sd-vs">' + esc(a.name) + ' vs ' + esc(b.name) + '</b><span>' +
+          esc([f.spot, f.weight].filter(Boolean).join(' · ')) + (d.live && !f.cancelled && !f.result ? ' · ' + (left.length ? 'waiting for ' + names(left) : 'both checked in') : '') + '</span></div>' +
+          (f.result ? tag(f.result, 'ok') : f.cancelled ? tag('Cancelled', 'bad') + btn('PUT BACK ON', 'data-fight="' + i + '" data-do="restore"') :
+            btn('ENTER RESULT', 'data-fight="' + i + '" data-do="result"', 'btn-gold') + btn('REPLACE', 'data-fight="' + i + '" data-do="replace"') + btn('CANCEL', 'data-fight="' + i + '" data-do="cancel"')) + '</div>';
+      }).join('')));
+  }
+  function deskDo(what, i) {
+    var id = S.id;
+    if (what === 'resend' || what === 'remind') {
+      return ask(what === 'remind' ? 'Send a check-in reminder?' : 'Try the DMs again?', '<p>Only fighters who ' + (what === 'remind' ? 'haven\'t checked in' : 'haven\'t had their DM') + ' get one.</p>', 'SEND',
+        function () { return P.post(API, { action: what, card: id }); });
+    }
+    var f = S.fights[i], a = S.fighters[f.a].name, b = S.fighters[f.b].name, both = a + ' vs ' + b;
+    function send(body) { return P.post(API, Object.assign({ action: what, card: id, a: f.a, b: f.b }, body)); }
+    if (what === 'cancel') return ask('Cancel ' + both + '?', '<p>Single bets on it are refunded and it comes out of accumulators. You can put it back on afterwards.</p>' + tick('dm', 'DM both fighters'), 'CANCEL THE FIGHT',
+      function (form) { return send({ dm: form.dm.checked }); });
+    if (what === 'restore') return ask('Put ' + both + ' back on?', '<p>Its bets count again, so the refunds are taken back.</p>' + tick('dm', 'DM both fighters'), 'PUT IT BACK ON', function (form) { return send({ dm: form.dm.checked }); });
+    if (what === 'replace') {
+      var d = ask('Replace a fighter', choice('out', 'Who is out?', [[f.a, a], [f.b, b]], '') + finder('Who is in?') +
+        '<p class="muted">The replacement gets the card DM. The website changes, and betting reopens with new odds and single bets refunded.</p>' + tick('dm', 'Tell the opponent too'), 'REPLACE',
+        function (form) {
+          if (!picked(form, 'out')) return 'Choose who is out.';
+          if (!form.dataset.who) return 'Choose the replacement from the list.';
+          return send({ out: picked(form, 'out'), new: form.dataset.who, dm: form.dm.checked });
+        });
+      return find(d.querySelector('form'), true);
+    }
+    var r = ask(both, choice('winner', 'Winner', [[f.a, a], [f.b, b], ['DRAW', 'Draw'], ['NC', 'No contest']], '') +
+      choice('method', 'How', [['KO/TKO', 'KO/TKO'], ['SUB', 'Submission'], ['DEC', 'Decision'], ['DQ', 'DQ']], '') +
+      choice('round', 'Round', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5']], '') +
+      '<label class="sd-f">Weight class<select class="ninput" name="division"><option value="">None</option>' + S.weights.map(function (w) { return '<option' + (w === f.weight ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '</select></label>' +
+      choice('belt', 'Belt', [['', 'No belt'], ['title', 'Title fight'], ['interim', 'Interim title']], '') +
+      '<p class="muted">This posts in fights-results and updates records, bets, votes, fight pay and rankings.</p>', 'POST RESULT', function (form) {
+        var w = picked(form, 'winner'), how = picked(form, 'method');
+        if (!w) return 'Choose the winner.';
+        if (w === 'DRAW' || w === 'NC') { how = w; w = f.a; }
+        if (!how) return 'Choose how it ended.';
+        if ((how === 'KO/TKO' || how === 'SUB') && !picked(form, 'round')) return 'Choose the round.';
+        return send({ winner: w, method: how, round: picked(form, 'round'), division: form.division.value, belt: picked(form, 'belt') });
+      });
+    // Only ask for what this kind of result needs.
+    r.addEventListener('change', function () {
+      var form = r.querySelector('form'), w = picked(form, 'winner'), even = w === 'DRAW' || w === 'NC', sets = form.querySelectorAll('.sd-pick');
+      sets[1].hidden = even; sets[2].hidden = even || picked(form, 'method') === 'DEC';
+    });
+  }
+
+  // ==================== sign-up DMs ====================
+  var L = null, tab = 0, off = {};
+  function dms(d) {
+    L = d;
+    if (tab > d.lists.length) tab = 0;
+    var l = d.lists[tab], html = '<div class="sd-tabs">' + d.lists.map(function (x, i) {
+      return '<button type="button" data-tab="' + i + '" aria-pressed="' + (i === tab) + '">' + esc(x.label + (d.lists.length > 2 ? ': ' + x.event : '')) + ' · ' +
+        ({ sending: 'sending', sent: 'sent', skipped: 'skipped' }[x.status] || x.people.length) + '</button>';
+    }).join('') + '<button type="button" data-tab="' + d.lists.length + '" aria-pressed="' + (tab === d.lists.length) + '">Sent before</button></div>';
+    if (tab === d.lists.length) html += (d.lists.length ? '' : '<p class="muted">No sign-ups are open, so there\'s nothing to approve.</p>') + (d.before.map(function (b) {
+      var sent = b.people.filter(function (p) { return p.status === 'sent'; }).length, joined = b.people.filter(function (p) { return p.answer === 'signed'; }).length;
+      return box(esc(b.label.toUpperCase() + ': ' + b.event), '<p class="muted">' + day(b.at) + ', approved by ' + esc(b.by) + '. ' + (b.sending ? 'Sending now: ' : '') + sent + ' of ' + b.people.length + ' delivered. ' + joined + ' signed up.</p>' + b.people.map(function (p) {
+        return '<div class="sd-row"><div class="sd-t"><b>' + esc(p.name) + '</b></div>' + ({ sent: tag('Sent', 'ok'), closed: tag('DMs closed', 'bad'), error: tag('Not delivered', 'bad'), skipped: tag('No longer needed'), queued: tag('Waiting') }[p.status] || '') +
+          ({ signed: tag('Signed up', 'go'), no: tag('Not this time'), stopped: tag('Stopped these DMs') }[p.answer] || '') + '</div>';
+      }).join(''));
+    }).join('') || '<p class="muted">Nothing has been sent yet.</p>') + (d.off.length ? '<p class="note">Turned these DMs off: ' + esc(d.off.join(', ')) + '</p>' : '');
+    else if (l.status === 'sending' || l.status === 'sent') html += '<p>' + (l.status === 'sent' ? 'These have been sent for ' + esc(l.event) + '. See who got one under Sent before.' : 'Sending now…') + '</p>';
+    else {
+      var gone = off[l.session + l.kind] = off[l.session + l.kind] || {}, on = l.people.filter(function (p) { return !gone[p.id]; }).length;
+      html += box(esc(l.label.toUpperCase() + ': ' + l.event), '<p class="muted">' + (l.kind === 'comeback' ? 'Fighters who\'ve missed 2 or more sign-ups in a row.' : 'Fighters active in the last 45 days who aren\'t on the list.') +
+        ' Anyone away, suspended, already signed up, already messaged about this sign-up or who stopped these DMs is left out.' +
+        (l.due ? ' The bot will remind you ' + esc(moment(l.due)) + '. You can send it sooner.' : l.kind === 'lastcall' && !l.closes ? ' This sign-up has no closing time, so send it when you\'re ready.' : '') + (l.status === 'skipped' ? ' You skipped this one, but you can still send it.' : '') + '</p>' +
+        (l.people.length ? l.people.map(function (p) {
+          return '<div class="sd-row"><input type="checkbox" id="p' + p.id + '" data-person="' + p.id + '"' + (gone[p.id] ? '' : ' checked') + '>' + pic(p) + '<label class="sd-t" for="p' + p.id + '"><b>' + esc(p.name) + '</b><span>' +
+            esc([p.missed ? 'Missed ' + many(p.missed, 'sign-up') : p.signup ? 'last signed up ' + p.signup : '', p.fight ? 'last fought ' + p.fight : 'no fight logged', p.opponent ? 'match: ' + p.opponent : ''].filter(Boolean).join(' · ')) + '</span></label>' +
+            (l.kind === 'comeback' ? tag(p.days === null ? 'Never messaged' : 'Last DM ' + many(p.days, 'day') + ' ago') : '') + btn('SEE DM', 'data-see="' + p.id + '" aria-label="See the DM for ' + esc(p.name) + '"') + '</div>';
+        }).join('') + '<div class="sd-end" style="margin-top:14px">' + btn('APPROVE AND SEND TO ' + on, 'data-send' + (on ? '' : ' disabled'), 'btn-gold') + (l.status === 'ready' ? btn('SKIP THIS TIME', 'data-skip') : '') + '</div>' : '<p>Nobody needs this DM right now.</p>'));
+    }
+    put(html);
+  }
+
+  // ==================== warnings ====================
+  var D = null, view = 'suspended';
+  function discipline(d) {
+    D = d;
+    var names = { suspended: 'Suspended', warned: 'Warned', away: 'Away', history: 'History' };
+    function row(p, sub, more) { return '<div class="sd-row">' + pic(p) + '<div class="sd-t"><b>' + esc(p.name) + (p.here ? '' : ' (left)') + '</b><span>' + esc(sub) + '</span></div>' + more + '</div>'; }
+    var rows = d[view].map(function (p) {
+      var who = 'data-id="' + p.id + '" data-name="' + esc(p.name) + '" data-act=';
+      if (view === 'suspended') return row(p, 'Until ' + moment(p.until), btn('LIFT SUSPENSION', who + '"lift"'));
+      if (view === 'warned') return row(p, p.count + '/' + d.max + (p.reason ? ' · “' + p.reason + '”' : '') + ' · ' + p.by + ', ' + day(p.at), btn('REMOVE WARNING', who + '"unwarn"') + (p.here ? btn('WARN AGAIN', who + '"warn"') : ''));
+      if (view === 'away') return row(p, 'Until ' + day(p.until) + (p.reason ? ' · ' + p.reason : ''), btn('MARK AS BACK', who + '"back"'));
+      return row(p, p.what + (p.until ? ' until ' + day(p.until) : '') + (p.reason ? ' · “' + p.reason + '”' : '') + (p.by ? ' · ' + p.by : '') + ' · ' + day(p.at), '');
+    });
+    put('<div class="sd-end" style="margin-bottom:18px;justify-content:flex-start">' + btn('GIVE A WARNING', 'data-act="warn"', 'btn-gold') + btn('MARK SOMEONE AWAY', 'data-act="away"') + '</div><div class="sd-tabs">' + Object.keys(names).map(function (k) {
+      return '<button type="button" data-view="' + k + '" aria-pressed="' + (k === view) + '">' + names[k] + (k === 'history' ? '' : ' · ' + d[k].length) + '</button>';
+    }).join('') + '</div>' + box(names[view].toUpperCase(), rows.join('') || '<p class="muted">' + ({ suspended: 'Nobody is suspended.', warned: 'Nobody has a warning.', away: 'Nobody is away.', history: 'Nothing yet.' })[view] + '</p>'));
+  }
+  function act(what, id, name) {
+    function send(body) { return P.post(API, Object.assign({ action: what, user: id }, body)); }
+    if (what === 'lift') return ask('Lift ' + name + '\'s suspension?', '<p>They can sign up again straight away, and their warnings are cleared.</p>', 'LIFT IT', send);
+    if (what === 'unwarn') return ask('Remove a warning from ' + name + '?', '<p>This takes off their newest one.</p>', 'REMOVE IT', send);
+    if (what === 'back') return ask('Mark ' + name + ' as back?', '<p>Missed sign-ups count for them again.</p>', 'MARK AS BACK', send);
+    var warn = what === 'warn', count = null;
+    var d = ask((warn ? 'Warn ' : 'Mark ') + (name || 'a fighter') + (warn ? '' : ' away'), (id ? '' : finder('Who?')) + (warn ? '<p data-say role="status"></p>' : '<label class="sd-f">For how many days?<input class="ninput" name="days" inputmode="numeric" value="14"></label>') +
+      '<label class="sd-f">Reason (optional)<input class="ninput" name="reason" maxlength="200" autocomplete="off"></label>' + (warn ? tick('dm', 'DM them about it') : ''), warn ? 'GIVE WARNING' : 'MARK AWAY', function (form) {
+      if (!id) return 'Choose someone from the list.';
+      if (warn) return count === null ? 'Still checking their warnings. Try again.' : send({ count: count, reason: form.reason.value, dm: form.dm.checked });
+      return send({ days: form.days.value, reason: form.reason.value });
+    });
+    var form = d.querySelector('form');
+    function look() {
+      if (!warn) return;
+      count = null;
+      P.post(API, { action: 'count', user: id }).then(function (r) {
+        var say = form.querySelector('[data-say]');
+        if (!r.ok) { say.textContent = r.message; return; }
+        if (r.suspended) { say.textContent = 'They\'re already suspended.'; return; }
+        count = r.count;
+        say.className = r.count + 1 >= D.max ? 'cb-warn' : 'muted';
+        say.textContent = 'This will be warning ' + (r.count + 1) + '/' + D.max + '.' + (r.count + 1 >= D.max ? ' It also suspends them for ' + D.days + ' days and takes them off open sign-ups.' : '');
+      });
+    }
+    if (id) look(); else {
+      find(form, false, function (who) { id = who; look(); });
+      form.querySelector('.sd-find').addEventListener('input', function () { id = null; count = null; });
+    }
+  }
+
+  // ==================== loading and clicks ====================
+  function load() {
+    clearTimeout(timer);
+    var q = '', card = root.id === 'eventdesk' && cardId();
+    if (card) q = '?card=' + card + (S && S.id === card ? '&key=' + S.key : '');
+    get(q).then(function (d) {
+      if (root.id === 'eventdesk' && card !== cardId()) return;
+      if (!d.ok) { if (!d.offline || !drawn) put('<p class="cb-warn">' + esc(d.message) + '</p>' + (card ? btn('ALL CARDS', 'data-open="0"') : '')); }
+      else if (!d.same) (root.id === 'signupdms' ? dms : root.id === 'discipline' ? discipline : card ? desk : deskIndex)(d);
+      // The card updates live, and so do sign-up DMs while they're going out.
+      if (card && (d.ok || d.offline)) timer = setTimeout(live, 4000);
+      else if (d.offline || (d.before && d.before.some(function (b) { return b.sending; }))) timer = setTimeout(live, 3000);
+    });
+  }
+  function live() { if (document.hidden) timer = setTimeout(live, 4000); else load(); }
+  root.addEventListener('submit', function (e) { e.preventDefault(); if (e.target.id === 'sd-send') preview(e.target); });
+  root.addEventListener('change', function (e) {
+    var id = e.target.getAttribute('data-person');
+    if (id) { var l = L.lists[tab]; off[l.session + l.kind][id] = !e.target.checked; dms(L); var again = document.getElementById('p' + id); if (again) again.focus({ preventScroll: true }); }
+    if (e.target.name === 'saved' && I) {
+      var c = I.cards.filter(function (x) { return String(x.id) === e.target.value; })[0], k = c && root.querySelector('[name=kind][value=' + c.kind + ']');
+      if (k) k.checked = true;
+    }
+  });
+  root.addEventListener('click', function (e) {
+    var t = e.target.closest('button'); if (!t) return;
+    function v(n) { return t.getAttribute('data-' + n); }
+    if (v('open') !== null) return open(Number(v('open')));
+    if (v('do')) return deskDo(v('do'), Number(v('fight')));
+    if (v('view')) { view = v('view'); return discipline(D); }
+    if (v('act')) return act(v('act'), v('id'), v('name'));
+    if (v('tab') !== null) { tab = Number(v('tab')); return dms(L); }
+    var l = L && L.lists[tab];
+    if (!l) return;
+    var body = { kind: l.kind, session: l.session };
+    if (v('see')) {
+      t.disabled = true;
+      return P.post(API, Object.assign({ action: 'preview', user: v('see') }, body)).then(function (r) {
+        t.disabled = false;
+        if (r.ok) ask('DM to ' + r.to, message(r.embed, r.buttons)); else P.toast(r.message, 'bad');
+      });
+    }
+    if (v('send') !== null) {
+      var chosen = l.people.filter(function (p) { return !off[l.session + l.kind][p.id]; });
+      return ask('Send this to ' + many(chosen.length, 'fighter') + '?', '<p>' + esc(chosen.map(function (p) { return p.name; }).join(', ')) + '</p><p class="muted">Each kind of DM can only be sent once per sign-up.</p>', 'SEND', function () {
+        return P.post(API, Object.assign({ action: 'send', people: chosen.map(function (p) { return p.id; }) }, body)).then(function (r) { if (r.ok) r.after = function () { tab = L.lists.length; }; return r; });
+      });
+    }
+    if (v('skip') !== null) return ask('Skip these DMs?', '<p>Nobody gets this one. You can still send it later while sign-ups are open.</p>', 'SKIP', function () { return P.post(API, Object.assign({ action: 'skip' }, body)); });
+  });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && timer) load(); });
+  window.addEventListener('popstate', function () { S = null; load(); });
+  P.onMe(load);
 })();
 """
 
@@ -6939,10 +7493,12 @@ SITE_JS += COMMENTARY_JS
 SITE_JS += OVERLAY_CTRL_JS
 SITE_JS += LIVE_TAPE_JS
 SITE_JS += CARDBUILDER_JS
+SITE_JS += DESK_JS
 SITE_CSS += V2_CSS
 SITE_CSS += CARDS_CSS
 SITE_CSS += OVERLAY_CSS
 SITE_CSS += CARDBUILDER_CSS
+SITE_CSS += DESK_CSS
 
 
 # ============================================================
@@ -8312,6 +8868,9 @@ def render_me(ctx, viewer, query):
                 name = ctx.PROFILE_STYLES[key] if key else "No theme"
                 if key == "freedom":
                     swatch = "linear-gradient(90deg,#0A2247 40%,#B8202E 40% 55%,#F5F0E4 55% 70%,#B8202E 70% 85%,#F5F0E4 85%)"
+                elif key == "newyear":
+                    swatch = ("radial-gradient(circle at 24% 40%,#FFE8AA 0 2px,transparent 3px),radial-gradient(circle at 52% 62%,#FF7AC4 0 2px,transparent 3px),"
+                              "radial-gradient(circle at 78% 34%,#7EC8FF 0 2px,transparent 3px),linear-gradient(90deg,#1E1654,#4A2A9A 70%,#F2C960)")
                 elif key:
                     swatch = "#%06X" % colours.get(key, 0xC9A24A)
                 else:
@@ -9075,7 +9634,8 @@ def render_staff(ctx, viewer, query):
     links = ('<a class="btn btn-gold btn-sm" href="/commentary">🎙️ COMMENTARY DESK</a>'
              '<a class="btn btn-ghost btn-sm" href="/results">RESULTS (EDIT)</a><a class="btn btn-ghost btn-sm" href="/rankings">RANKINGS (EDIT)</a>')
     if viewer.levels["mod"]:
-        links = '<a class="btn btn-gold btn-sm" href="/cardbuilder">🥊 CARD BUILDER</a>' + links
+        links = ('<a class="btn btn-gold btn-sm" href="/cardbuilder">🥊 CARD BUILDER</a><a class="btn btn-gold btn-sm" href="/eventdesk">📋 EVENT DESK</a>'
+                 '<a class="btn btn-ghost btn-sm" href="/signupdms">SIGN-UP DMS</a><a class="btn btn-ghost btn-sm" href="/discipline">WARNINGS</a>') + links
     if viewer.levels["senior"]:
         links += '<a class="btn btn-ghost btn-sm" href="/stats">SITE STATS</a>'
     level = "HEAD MODERATOR+" if viewer.levels["senior"] else "MODERATOR" if viewer.levels["mod"] else "HELPER"
@@ -9135,9 +9695,14 @@ def builder_index(ctx, viewer):
         ready = sum(1 for bout in json.loads(row["bouts"]) if bout[0] and bout[1])
         drafts.append({"id": row["id"], "event": row["event"], "fights": ready, "at": row["updated_at"],
                        "by": player_name(ctx, row["author_id"]), "editing": bool(row["card_id"])})
-    saved = [{"id": row["id"], "event": row["event"], "fights": row["n"], "at": (row["created_at"] or "")[:10]} for row in ctx.q(
-        "SELECT fight_cards.*, (SELECT COUNT(*) FROM fight_card_bouts WHERE card_id = fight_cards.id) AS n FROM fight_cards "
-        "WHERE guild_id = ? ORDER BY id DESC LIMIT 12", (ctx.gid,))]
+    saved = []
+    for row in ctx.q("SELECT * FROM fight_cards WHERE guild_id = ? ORDER BY id DESC LIMIT 12", (ctx.gid,)):
+        bouts = ctx.saved_card_bouts(row["id"])
+        # Only cards still to come are worth hiding or showing.
+        ahead = time.time() - datetime.fromisoformat(row["created_at"]).timestamp() < 21 * 86400 and not ctx.event_fights(ctx.gid, row["event"])
+        saved.append({"id": row["id"], "event": row["event"], "fights": len(bouts), "at": (row["created_at"] or "")[:10],
+                      "public": (ctx.fight_card_public(row) or "no") if ahead else "",
+                      "text": ctx.card_as_text(ctx.guild, row["event"], bouts, ctx.saved_card_sizes(row))})
     return {"ok": True, "signups": signups, "drafts": drafts, "saved": saved}
 
 
@@ -9166,6 +9731,7 @@ def builder_state(ctx, draft, known=""):
         "bouts": [[str(a) if a else None, str(b) if b else None, w] for a, b, w in bouts],
         "signed": [str(uid) for uid in signed], "fighters": fighters, "checks": checks,
         "session": {"title": ctx.SIGNUP_LABELS[session["signup_type"]].title(), "open": bool(session["active"])} if session else None,
+        "text": ctx.draft_as_text(ctx.guild, draft["event"], bouts, sizes),
         "editing": bool(draft["card_id"]), "max": ctx.CARD_MAX_FIGHTS, "weights": list(ctx.DIVISION_NAMES),
     }
 
@@ -9219,6 +9785,71 @@ def builder_auto(ctx, draft):
     return added, len(new) - added
 
 
+def builder_opponents(ctx, draft, user_id):
+    """The best opponents for one fighter, from this card's sign-ups (or every fighter, if it has no list)."""
+    pool = [uid for uid in ctx.draft_signup_ids(ctx.guild, draft) if ctx.guild.get_member(uid)]
+    pool = pool or [member.id for member in ctx.guild.members if ctx.is_tracked_fighter(member)]
+    best = ctx.suggest_opponents(ctx.guild, user_id, pool, 40)
+    return {"ok": True, "best": [{"id": str(row["id"]), "why": row["why"], "chance": row["chance"]} for row in best],
+            "fighters": {str(row["id"]): builder_fighter(ctx, row["id"]) for row in best}}
+
+
+TITLE_ALERT_DAYS = 30
+
+
+def builder_rankings(ctx):
+    """The rankings and title alerts beside the card."""
+    today = datetime.now(timezone.utc).date()
+    here = lambda uid: bool(uid and ctx.guild.get_member(uid))
+    divisions, alerts, used = [], [], []
+    for weight in ctx.DIVISION_NAMES:
+        rows = [row for row in ctx.get_division_rankings(ctx.gid, weight) if row["rank"] <= 15 and here(row["discord_user_id"])]
+        interim = ctx.get_division_belts(ctx.gid, weight).get("interim")
+        interim = interim if here(interim) else None
+        if not rows and not interim:
+            continue
+        ranked = [(row["rank"], row["discord_user_id"]) for row in rows]
+        divisions.append({"name": weight, "rows": [{"id": str(uid), "place": "C" if rank == 0 else f"#{rank}"} for rank, uid in ranked]})
+        used += [uid for _, uid in ranked] + ([interim] if interim else [])
+        champion = next((uid for rank, uid in ranked if rank == 0), None)
+        line = [uid for rank, uid in ranked if rank and uid not in (champion, interim)]
+        line = ([interim] if interim and interim != champion else []) + line
+        if not champion:
+            if len(line) > 1:
+                alerts.append({"title": f"{weight}: the title is vacant", "text": "Next in line for it", "ids": [str(uid) for uid in line[:2]]})
+            continue
+        reigns, outcomes = ctx.title_lineage(ctx.gid, weight)
+        if not line or not reigns or reigns[-1]["user_id"] != champion:
+            continue
+        since = [reigns[-1]["start"]] + [ctx.fight_day(fight) for fight in ctx.q(
+            "SELECT * FROM fights WHERE guild_id = ? AND division = ? AND (winner_id = ? OR loser_id = ?)", (ctx.gid, weight, champion, champion))
+            if outcomes.get(fight["id"]) in ("defence", "draw")]
+        try:
+            days = (today - datetime.fromisoformat(max(since)[:10]).date()).days
+        except ValueError:
+            continue
+        if days >= TITLE_ALERT_DAYS:
+            alerts.append({"title": f"{weight}: no title defence for {days} days",
+                           "text": f'Next in line: {"the interim champion" if line[0] == interim else "the top contender"}', "ids": [str(champion), str(line[0])], "days": days})
+    alerts.sort(key=lambda row: -row.get("days", 10 ** 6))
+
+    # Signed up again and again since their last fight, and still waiting.
+    _, _, _, last_fight = ctx.activity_data(ctx.gid)
+    waits = {}
+    for row in ctx.q("SELECT DISTINCT signups.discord_user_id AS uid, signup_sessions.id, signup_sessions.created_at AS at FROM signups "
+                     "JOIN signup_sessions ON signup_sessions.id = signups.session_id WHERE guild_id = ?", (ctx.gid,)):
+        at = ctx.parse_stamp(row["at"])
+        fought = last_fight.get(row["uid"])
+        if at and (not fought or at.date() > fought):
+            waits[row["uid"]] = waits.get(row["uid"], 0) + 1
+    waiting = sorted(((n, uid) for uid, n in waits.items() if n >= 2 and here(uid) and ctx.is_tracked_fighter(ctx.guild.get_member(uid))), reverse=True)[:5]
+    used += [uid for _, uid in waiting]
+    return {"ok": True, "divisions": divisions, "alerts": alerts,
+            "waiting": [{"id": str(uid), "text": f"Signed up {n} times " + (f"since their last fight ({(today - last_fight[uid]).days} days ago)" if uid in last_fight else "and no fight yet")}
+                        for n, uid in waiting],
+            "fighters": {str(uid): builder_fighter(ctx, uid) for uid in dict.fromkeys(used)}}
+
+
 def render_cardbuilder(ctx, viewer, query):
     body = page_hero("STAFF · MODERATOR+", "CARD BUILDER", "CARD",
                      '<p class="muted l-up">Live sign-ups on the left, the card on the right. It\'s the same card as '
@@ -9226,6 +9857,156 @@ def render_cardbuilder(ctx, viewer, query):
 <div class="wrap cb-wrap" id="cardbuilder"><p class="muted" role="status">Loading…</p></div>
 <noscript><p class="wrap muted">The card builder needs JavaScript.</p></noscript>"""
     return page(ctx, "Card builder", "staff", body, "Build a PFO fight card.")
+
+
+# ------------------------------------------------------------
+# Event desk /eventdesk, sign-up DMs /signupdms and warnings
+# /discipline (Moderator+)
+#
+# Everything here uses the same bot functions as the Discord commands
+# (/dmlivecard, /dmfightnight, /replacefight, /cancelfight, /result,
+# /warn, /unsuspend, /away), so the rules are the same in both places.
+# ------------------------------------------------------------
+
+def desk_embed(embed):
+    """A Discord message as plain data for the preview on the page."""
+    return {"author": embed.author.name or "", "title": embed.title or "", "text": embed.description or "",
+            "fields": [[field.name, field.value] for field in embed.fields]}
+
+
+def desk_name(notice):
+    return row_get(notice, "event") or ("Live Card" if notice["kind"] == "live_card" else "Fight Night")
+
+
+def desk_when(notice):
+    raw = str(row_get(notice, "event_date" if notice["kind"] == "live_card" else "deadline", "") or "")
+    return (int(raw), "") if raw.isdigit() else (None, raw)
+
+
+def desk_index(ctx):
+    now = time.time()
+    cards, notices = [], []
+    for row in ctx.q("SELECT * FROM fight_cards WHERE guild_id = ? ORDER BY id DESC LIMIT 12", (ctx.gid,)):
+        if (now - datetime.fromisoformat(row["created_at"]).timestamp() > 21 * 86400 or ctx.event_fights(ctx.gid, row["event"])
+                or desk_card_notice(ctx, row)):
+            continue
+        count = len(ctx.saved_card_bouts(row["id"]))
+        cards.append({"id": row["id"], "event": row["event"], "fights": count,
+                      "kind": "fight_night" if "night" in row["event"].lower() else "live_card"})
+    for notice in ctx.q("SELECT * FROM card_notices WHERE guild_id = ? ORDER BY id DESC LIMIT 8", (ctx.gid,)):
+        if now - ctx.notice_created_ts(notice) < 30 * 86400:
+            notices.append({"id": notice["id"], "name": desk_name(notice), "kind": ctx.SIGNUP_LABELS[notice["kind"]].title(),
+                            "when": desk_when(notice)[0]})
+    return {"ok": True, "cards": cards, "notices": notices}
+
+
+def desk_card_notice(ctx, card):
+    """The DMs already sent for this saved card, or None."""
+    saved = datetime.fromisoformat(card["created_at"]).timestamp()
+    notice = ctx.find_card_notice(ctx.gid, card["event"])
+    return notice if notice and ctx.notice_created_ts(notice) >= saved else None
+
+
+def desk_state(ctx, notice, known=""):
+    layout = ctx.notice_layout(notice)
+    rows = {row["user_id"]: row for row in ctx.get_card_fighters(notice["id"])}
+    gone = ctx.notice_cancelled(notice)
+    results = ctx.results_logged_for(ctx.gid, [(a, b) for a, b, _ in layout], notice["created_at"])
+    live = notice["kind"] == "live_card"
+    fighters, fights = {}, []
+    for a, b, spot in layout:
+        pair = frozenset((a, b))
+        for uid in (a, b):
+            row = rows[uid] if uid in rows else None
+            fighters[str(uid)] = {"name": fighter_name(ctx, uid), "avatar": avatar_url(ctx, uid, 64) or "", "off": pair in gone,
+                                  "dm": row["dm_status"] if row else "", "in": bool(row and row["checked_in_at"])}
+        fight = results.get(pair)
+        text = ""
+        if fight:
+            text = ctx.METHOD_LABELS[fight["method"]] if fight["method"] in ("DRAW", "NC") else \
+                f'{fighter_name(ctx, fight["winner_id"])} won · {ctx.METHOD_LABELS[fight["method"]]}' + (f', round {fight["round"]}' if fight["round"] else "")
+        fights.append({"a": str(a), "b": str(b), "spot": spot_label(spot), "weight": ctx.auto_weight(ctx.gid, a, b) or "",
+                       "cancelled": pair in gone, "result": text})
+    on = [f for f in fighters.values() if not f["off"]]
+    when, when_text = desk_when(notice)
+    state = {"ok": True, "id": notice["id"], "name": desk_name(notice), "live": live, "when": when, "when_text": when_text,
+             "sending": notice["id"] in ctx._card_dms_running, "fighters": fighters, "fights": fights,
+             "sent": sum(f["dm"] == "sent" for f in on), "in": sum(f["in"] for f in on), "total": len(on),
+             "active": bool(notice["active"]), "weights": list(ctx.DIVISION_NAMES)}
+    state["key"] = _hash(json.dumps(state, sort_keys=True))[:16]
+    return {"ok": True, "same": True} if known == state["key"] else state
+
+
+def outreach_state(ctx):
+    """Open sign-ups with who'd get each DM, and the batches sent before."""
+    now = time.time()
+    lists = []
+    day = lambda value: value.strftime("%d %b %Y").lstrip("0") if value else ""
+    for kind in ("live_card", "fight_night"):
+        session = ctx.get_active_session(ctx.gid, kind)
+        if not session:
+            continue
+        due = ctx.last_call_from(session)
+        for what, label in ctx.OUTREACH_KINDS.items():
+            batch = ctx.q("SELECT * FROM outreach_batches WHERE session_id = ? AND kind = ?", (session["id"], what))
+            status = batch[0]["status"] if batch else "ready"
+            people = [] if status in ("sending", "sent") else ctx.outreach_people(ctx.guild, what, session)
+            lists.append({"session": session["id"], "kind": what, "label": label, "event": ctx.outreach_event(session), "status": status,
+                          "due": due if what == "lastcall" and due and due > now else None, "closes": row_get(session, "closes_at"),
+                          "people": [{"id": str(p["id"]), "name": fighter_name(ctx, p["id"]), "avatar": avatar_url(ctx, p["id"], 64) or "",
+                                      "missed": p["missed"], "fight": day(p["last_fight"]), "signup": day(p["last_signup"]),
+                                      "days": round((now - p["last_dm"]) / 86400) if p["last_dm"] else None,
+                                      "opponent": fighter_name(ctx, p["opponent"]) if p["opponent"] else ""} for p in people]})
+    before = []
+    for batch in ctx.q("SELECT * FROM outreach_batches WHERE guild_id = ? AND status IN ('sending', 'sent') ORDER BY decided_at DESC LIMIT 10", (ctx.gid,)):
+        session = ctx.get_session(batch["session_id"])
+        signed = {row["discord_user_id"] for row in ctx.get_signups(batch["session_id"])}
+        rows = ctx.q("SELECT * FROM outreach_dms WHERE batch_id = ?", (batch["id"],))
+        before.append({"label": ctx.OUTREACH_KINDS[batch["kind"]], "event": ctx.outreach_event(session) if session else "", "at": batch["decided_at"],
+                       "by": player_name(ctx, batch["decided_by"]), "sending": batch["status"] == "sending",
+                       "people": [{"name": fighter_name(ctx, row["user_id"]), "status": row["status"],
+                                   "answer": "signed" if row["status"] == "sent" and row["user_id"] in signed else row["answer"] or ""} for row in rows]})
+    off = [fighter_name(ctx, row["user_id"]) for row in ctx.q("SELECT user_id FROM outreach_off WHERE guild_id = ?", (ctx.gid,))]
+    return {"ok": True, "lists": lists, "before": before, "off": off}
+
+
+def discipline_state(ctx):
+    who = lambda uid: {"id": str(uid), "name": fighter_name(ctx, uid), "avatar": avatar_url(ctx, uid, 64) or "", "here": bool(ctx.guild.get_member(uid))}
+    suspended = [{**who(row["user_id"]), "until": row["ends_at"]} for row in ctx.all_active_suspensions(ctx.gid)]
+    out = {row["id"] for row in suspended}
+    warned = {}
+    for row in ctx.q("SELECT * FROM warnings WHERE guild_id = ? AND active = 1 ORDER BY id", (ctx.gid,)):
+        warned.setdefault(row["user_id"], []).append(row)
+    warned = [{**who(uid), "count": len(rows), "reason": rows[-1]["reason"] or "", "by": player_name(ctx, rows[-1]["warned_by"]), "at": rows[-1]["created_at"]}
+              for uid, rows in warned.items() if str(uid) not in out]
+    away = [{**who(uid), "until": row["until"], "reason": row["reason"] or ""} for uid, row in ctx.away_now(ctx.gid).items()]
+    history = [{**who(row["user_id"]), "at": row["created_at"], "what": "Warned" if row["active"] else "Warned (since removed or used)",
+                "reason": row["reason"] or "", "by": player_name(ctx, row["warned_by"])}
+               for row in ctx.q("SELECT * FROM warnings WHERE guild_id = ? ORDER BY id DESC LIMIT 80", (ctx.gid,))]
+    history += [{**who(row["user_id"]), "at": row["starts_at"], "what": "Suspended" + (" (lifted early)" if row["status"] == "lifted" else ""),
+                 "reason": "", "by": player_name(ctx, row["created_by"]) if row["created_by"] else "", "until": row["ends_at"]}
+                for row in ctx.q("SELECT * FROM suspensions WHERE guild_id = ? ORDER BY id DESC LIMIT 80", (ctx.gid,))]
+    history.sort(key=lambda row: -row["at"])
+    return {"ok": True, "suspended": suspended, "warned": warned, "away": away, "history": history[:80],
+            "max": ctx.MAX_WARNINGS, "days": ctx.SUSPENSION_DAYS}
+
+
+def _desk_page(ctx, title, first, last, about, box):
+    body = page_hero("STAFF · MODERATOR+", first, last, f'<p class="muted l-up">{about}</p>') + \
+        f'<div class="wrap sd-wrap" id="{box}"><p class="muted" role="status">Loading…</p></div><noscript><p class="wrap muted">This page needs JavaScript.</p></noscript>'
+    return page(ctx, title, "staff", body, f"PFO staff: {title.lower()}.")
+
+
+def render_eventdesk(ctx, viewer, query):
+    return _desk_page(ctx, "Event desk", "EVENT DESK", "DESK", "Send the card DMs, watch check-in, change fights and enter results.", "eventdesk")
+
+
+def render_signupdms(ctx, viewer, query):
+    return _desk_page(ctx, "Sign-up DMs", "SIGN-UP DMS", "DMS", "Nothing is sent until you approve it here. You can see exactly who gets one.", "signupdms")
+
+
+def render_discipline(ctx, viewer, query):
+    return _desk_page(ctx, "Warnings", "WARNINGS", "WARNINGS", "Warnings, suspensions and fighters who are away, with the history.", "discipline")
 
 
 # ------------------------------------------------------------
@@ -10431,6 +11212,223 @@ def add_page_routes(app, bot, g, serve, html_response):
             return {"ok": True, "message": "Note deleted."}
         raise ActionError("Unknown action.")
 
+    # ---------------- event desk, sign-up DMs and warnings (Moderator+) ----------------
+
+    def desk_page(title, maker):
+        async def handler(request):
+            return await personal(request, title, maker, "mod", "This page is for Moderators and above.")
+        return handler
+
+    def staff_state(maker):
+        async def handler(request):
+            viewer = viewer_for(bot, g, request)
+            if not viewer.ok or not viewer.levels["mod"]:
+                return jres({"ok": False, "message": "This page is for Moderators and above."}, 403)
+            try:
+                return jres(await asyncio.to_thread(maker, Ctx(g, guild()), request.query))
+            except ActionError as error:
+                return jres({"ok": False, "message": error.message}, error.status)
+        return handler
+
+    def desk_notice(value):
+        notice = g["get_notice"](_int(value, 0))
+        if not notice or notice["guild_id"] != guild().id:
+            raise ActionError("That card doesn't exist any more.", 404)
+        return notice
+
+    def desk_get(ctx, query):
+        return desk_state(ctx, desk_notice(query["card"]), query.get("key", "")) if query.get("card") else desk_index(ctx)
+
+    @action_route(bot, g, need="mod", bucket="eventdesk", limit=60, window=60)
+    async def desk_action(viewer, body, request):
+        gd, what, c = guild(), body.get("action"), Ctx(g, guild())
+
+        if what in ("preview", "send"):
+            rows = g["discipline_query"]("SELECT * FROM fight_cards WHERE id = ? AND guild_id = ?", (_int(body.get("saved"), 0), gd.id))
+            if not rows:
+                raise ActionError("Pick a saved card first.")
+            card = rows[0]
+            if desk_card_notice(c, card):
+                raise ActionError(f"The DMs for {card['event']} have already gone out. Open it from the list instead.", 409)
+            kind = body.get("kind")
+            if kind not in ("live_card", "fight_night"):
+                raise ActionError("Choose Live Card or Fight Night.")
+            moment = g["parse_event_datetime"](str(body.get("when") or "")[:60])
+            when = int(moment.timestamp()) if moment else 0
+            if not when:
+                raise ActionError("Write the date and time like 09/01/2027 20:00 (UK time).")
+            if not time.time() < when < time.time() + 180 * 86400:
+                raise ActionError("That time has already passed." if when <= time.time() else "That date is too far away. Check the year.")
+            fighters = g["saved_card_fighters"](gd, card["id"])
+            missing = [clean_name(c, name) for _, name, member, _ in fighters if not member]
+            if what == "preview":
+                user_id, _, _, opponent = fighters[0]
+                sizes = g["saved_card_sizes"](card)
+                spot = g["bout_spots"](len(fighters) // 2, *(sizes or (None, None, None)))[0]
+                embed = g["create_selection_dm_embed"](
+                    kind, event=card["event"], event_date=str(when), deadline=str(when), spot=spot,
+                    opponent_text=f"**{fighter_name(c, opponent)}**", venue=g["latest_venue"](gd.id, kind))
+                return {"ok": True, "message": "", "embed": desk_embed(embed), "to": fighter_name(c, user_id), "count": len(fighters), "missing": missing,
+                        "button": "Check In" if kind == "live_card" else ""}
+            notice_id = await g["web_send_card_dms"](gd, viewer.user_id, card, kind, when)
+            _cache.clear()
+            return {"ok": True, "message": f"Sending {len(fighters)} DMs. This page shows each one as it goes.", "card": notice_id}
+
+        notice = desk_notice(body.get("card"))
+        busy = notice["id"] in g["_card_dms_running"]
+
+        if what == "resend":
+            if busy:
+                raise ActionError("The DMs are still going out.")
+            count = g["web_resend_card_dms"](gd, viewer.user_id, notice)
+            return {"ok": True, "message": f"Trying {count} again." if count else "Everyone has had their DM."}
+
+        if what == "remind":
+            if notice["kind"] != "live_card" or not notice["active"]:
+                raise ActionError("Check-in isn't open for this card.")
+            if busy:
+                raise ActionError("The card DMs are still going out. Try again when they're done.")
+            count, wait = g["web_remind_checkins"](gd, viewer.user_id, notice)
+            if wait:
+                raise ActionError(f"A reminder just went out. You can send another in {wait} minute{'s' if wait != 1 else ''}.")
+            return {"ok": True, "message": f"Reminding {count} fighter{'s' if count != 1 else ''}." if count else "Everyone has checked in."}
+
+        a, b = _int(body.get("a"), 0), _int(body.get("b"), 0)
+        pairs = [(x, y) for x, y, _ in g["notice_layout"](notice)]
+        if (a, b) not in pairs:
+            raise ActionError("That fight has changed. Here's the newest card.", 409)
+        off = frozenset((a, b)) in g["notice_cancelled"](notice)
+        done = frozenset((a, b)) in g["results_logged_for"](gd.id, [(a, b)], notice["created_at"])
+
+        if done:
+            raise ActionError("That fight already has a result. Change it on the Results page.", 409)
+
+        if what in ("cancel", "restore"):
+            if off == (what == "cancel"):
+                raise ActionError("That's already done.", 409)
+            message = await g["web_cancel_fight"](gd, viewer.user_id, notice, a, b, what == "cancel", body.get("dm") is not False)
+            _cache.clear()
+            return {"ok": True, "message": message}
+
+        if off:
+            raise ActionError("That fight is cancelled. Put it back on first.", 409)
+
+        if what == "replace":
+            if busy:
+                raise ActionError("The card DMs are still going out. Try again when they're done.")
+            out, new = _int(body.get("out"), 0), gd.get_member(_int(body.get("new"), 0))
+            if out not in (a, b):
+                raise ActionError("Choose who is dropping out.")
+            if not new or new.bot or new.id == out:
+                raise ActionError("Choose the replacement from the list.")
+            if g["get_card_fighter"](notice["id"], new.id):
+                raise ActionError(f"{fighter_name(c, new.id)} is already on this card.")
+            if g["get_active_suspension"](gd.id, new.id):
+                raise ActionError(f"{fighter_name(c, new.id)} is suspended.")
+            member = gd.get_member(out)
+            lines = await g["replace_fighter"](gd, notice, out, member.display_name if member else fighter_name(c, out), new,
+                                               body.get("dm") is not False, viewer.user_id)
+            _cache.clear()
+            text = re.sub(r"<@!?(\d+)>", lambda match: fighter_name(c, int(match.group(1))), " ".join(lines))
+            return {"ok": True, "message": re.sub(r"[*_`]", "", text)}
+
+        if what == "result":
+            winner, method = _int(body.get("winner"), 0), body.get("method")
+            if method not in g["METHOD_LABELS"]:
+                raise ActionError("Choose how it ended.")
+            if winner not in (a, b):
+                raise ActionError("Choose the winner.")
+            number = _int(body.get("round"), 0)
+            division = body.get("division") if body.get("division") in g["DIVISION_NAMES"] else None
+            belt = body.get("belt")
+            if belt in ("title", "interim") and not division:
+                raise ActionError("Choose the weight class for a title fight.")
+            ok, message = await g["web_log_result"](gd, viewer.member, pairs, notice["created_at"], {
+                "winner_id": winner, "loser_id": b if winner == a else a, "method": method,
+                "round": number if 1 <= number <= 5 and method in ("KO/TKO", "SUB", "DQ") else None, "division": division,
+                "title_fight": belt == "title", "interim": belt == "interim", "event": row_get(notice, "event"), "date": g["today_iso"]()})
+            _cache.clear()
+            if not ok:
+                raise ActionError(message, 409)
+            return {"ok": True, "message": re.sub(r"<@!?(\d+)>", lambda match: fighter_name(c, int(match.group(1))), message)}
+
+        raise ActionError("Unknown action.")
+
+    @action_route(bot, g, need="mod", bucket="signupdms", limit=40, window=60)
+    async def outreach_action(viewer, body, request):
+        gd, what, kind = guild(), body.get("action"), body.get("kind")
+        session = g["get_session"](_int(body.get("session"), 0))
+        if kind not in g["OUTREACH_KINDS"] or not session or session["guild_id"] != gd.id or session["active"] != 1:
+            raise ActionError("Those sign-ups are closed.")
+        if what == "preview":
+            user_id = _int(body.get("user"), 0)
+            person = next((p for p in await asyncio.to_thread(g["outreach_people"], gd, kind, session) if p["id"] == user_id), None)
+            if not person:
+                raise ActionError("They don't need this DM any more.")
+            return {"ok": True, "message": "", "embed": desk_embed(g["outreach_embed"](gd, kind, session, user_id, person["opponent"])),
+                    "to": fighter_name(Ctx(g, gd), user_id), "buttons": ["Sign me up", "Not this time", "Stop these DMs"]}
+        if what == "send":
+            people = body.get("people")
+            if not isinstance(people, list) or not people or len(people) > 500:
+                raise ActionError("Tick at least one fighter.")
+            try:
+                count = g["approve_outreach"](gd, viewer.user_id, kind, session, [_int(uid, 0) for uid in people])
+            except g["CardInputError"] as error:
+                raise ActionError(str(error), 409)
+            return {"ok": True, "message": f"Approved. Sending to {count} fighter{'s' if count != 1 else ''}."}
+        if what == "skip":
+            g["skip_outreach"](gd, viewer.user_id, kind, session)
+            return {"ok": True, "message": "Skipped. Nobody gets this one."}
+        raise ActionError("Unknown action.")
+
+    @action_route(bot, g, need="mod", bucket="discipline", limit=30, window=60)
+    async def discipline_action(viewer, body, request):
+        gd, what, user_id = guild(), body.get("action"), _int(body.get("user"), 0)
+        member = gd.get_member(user_id)
+        name = fighter_name(Ctx(g, gd), user_id)
+        reason = " ".join(str(body.get("reason") or "").split())[:500] or None
+        plain = lambda text: re.sub(r"<t:(\d+)(?::\w)?>", lambda m: datetime.fromtimestamp(int(m.group(1)), timezone.utc).strftime("%d %B"),
+                                    re.sub(r"<@!?\d+>", name, re.sub(r" ?\(<t:\d+:R>\)|[*_`]", "", text)))
+        if what == "warn":
+            if not member or member.bot:
+                raise ActionError("Pick a member of the server.")
+            if g["get_active_suspension"](gd.id, user_id):
+                raise ActionError(f"{name} is already suspended.")
+            # Two people warning at once (or a double tap) would suspend by accident.
+            if _int(body.get("count"), -1) != len(g["active_warnings"](gd.id, user_id)):
+                raise ActionError(f"{name}'s warnings just changed. Check them and try again.", 409)
+            return {"ok": True, "message": plain(" ".join(await g["give_warning"](gd, member, viewer.user_id, reason, body.get("dm") is not False)))}
+        if what == "count":
+            if not member or member.bot:
+                raise ActionError("Pick a member of the server.")
+            return {"ok": True, "message": "", "count": len(g["active_warnings"](gd.id, user_id)), "suspended": bool(g["get_active_suspension"](gd.id, user_id))}
+        if what == "unwarn":
+            left = await g["take_warning_off"](gd, user_id, viewer.user_id)
+            if left is None:
+                raise ActionError(f"{name} has no warnings.")
+            return {"ok": True, "message": f"Warning removed. {name} now has {left}/{g['MAX_WARNINGS']}."}
+        if what == "lift":
+            if not await g["lift_suspension"](gd, user_id, viewer.user_id):
+                raise ActionError(f"{name} isn't suspended.")
+            return {"ok": True, "message": f"{name} can sign up again. Their warnings are cleared."}
+        if what in ("away", "back"):
+            days = _int(body.get("days"), 0) if what == "away" else None
+            if what == "away" and (not member or member.bot):
+                raise ActionError("Pick a member of the server.")
+            if what == "away" and not 1 <= days <= 180:
+                raise ActionError("Away can be 1 to 180 days.")
+            return {"ok": True, "message": plain(await g["set_away"](gd, user_id, viewer.user_id, days, reason))}
+        raise ActionError("Unknown action.")
+
+    for path, title, maker, state, action in (
+        ("eventdesk", "Event desk", render_eventdesk, desk_get, desk_action),
+        ("signupdms", "Sign-up DMs", render_signupdms, lambda ctx, query: outreach_state(ctx), outreach_action),
+        ("discipline", "Warnings", render_discipline, lambda ctx, query: discipline_state(ctx), discipline_action),
+    ):
+        app.router.add_get(f"/{path}", desk_page(title, maker))
+        app.router.add_get(f"/api/{path}", staff_state(state))
+        app.router.add_post(f"/api/{path}", action)
+
     # ---------------- card builder (Moderator+) ----------------
     # Works on the same drafts as /createfights, so a card can be started
     # here and carried on in Discord, or the other way round.
@@ -10461,9 +11459,16 @@ def add_page_routes(app, bot, g, serve, html_response):
                 if not member or member.bot:
                     raise ActionError("That member isn't in the server.", 404)
                 return jres({"ok": True, "fighter": await asyncio.to_thread(builder_fighter, Ctx(g, guild()), member.id)})
+            if request.query.get("rankings"):
+                return jres(await asyncio.to_thread(builder_rankings, Ctx(g, guild())))
             if not request.query.get("draft"):
                 return jres(await asyncio.to_thread(builder_index, Ctx(g, guild()), viewer))
             draft = builder_draft(viewer, request.query["draft"])
+            if request.query.get("opponents"):
+                member = guild().get_member(_int(request.query["opponents"], 0))
+                if not member or member.bot:
+                    raise ActionError("That member isn't in the server.", 404)
+                return jres(await asyncio.to_thread(builder_opponents, Ctx(g, guild()), draft, member.id))
             return jres(await asyncio.to_thread(builder_state, Ctx(g, guild()), draft, request.query.get("key", "")))
         except ActionError as error:
             return jres({"ok": False, "message": error.message}, error.status)
@@ -10500,6 +11505,16 @@ def add_page_routes(app, bot, g, serve, html_response):
                                               g["saved_card_sizes"](card), card["id"])
             return {"ok": True, "draft": draft_id, "message": f"Editing {card['event']}."}
 
+        if what == "show":
+            rows = g["discipline_query"]("SELECT * FROM fight_cards WHERE id = ? AND guild_id = ?", (_int(body.get("card"), 0), gd.id))
+            if not rows:
+                raise ActionError("That card doesn't exist any more.")
+            show = body.get("show") is True
+            g["set_fight_card_hidden"](gd.id, rows[0]["id"], not show)
+            _cache.clear()
+            await g["web_staff_log"](gd, viewer.user_id, f"{'showed' if show else 'hid'} the card **{rows[0]['event']}** {'on' if show else 'from'} the website.")
+            return {"ok": True, "message": f"{rows[0]['event']} is on the website now." if show else f"{rows[0]['event']} is private until its DMs go out."}
+
         draft = builder_check(viewer, body)
 
         if what == "save":
@@ -10518,7 +11533,9 @@ def add_page_routes(app, bot, g, serve, html_response):
             _cache.clear()
             await g["web_staff_log"](gd, viewer.user_id, f"{'changed' if draft['card_id'] else 'saved'} the card **{draft['event']}** "
                                                          f"({count} fight{'s' if count != 1 else ''}). See it with `/viewcard`.")
-            return {"ok": True, "message": f"Saved {draft['event']} ({count} fight{'s' if count != 1 else ''}).", "card": card_id}
+            private = not g["fight_card_public"](g["discipline_query"]("SELECT * FROM fight_cards WHERE id = ?", (card_id,))[0])
+            return {"ok": True, "message": f"Saved {draft['event']} ({count} fight{'s' if count != 1 else ''})."
+                                           + (" It's private until the DMs go out." if private else ""), "card": card_id}
         elif what == "discard":
             g["discipline_query"]("DELETE FROM card_drafts WHERE id = ? AND rev = ?", (draft["id"], draft["rev"]), write=True)
             return {"ok": True, "message": "Draft thrown away."}

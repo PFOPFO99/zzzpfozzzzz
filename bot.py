@@ -927,6 +927,11 @@ async def close_signup(
     close_session(session["id"])
 
     try:
+        note_streak_breaks(guild, session)
+    except Exception as error:
+        print(f"Fight streak check failed: {error}")
+
+    try:
         channel = guild.get_channel(session["channel_id"])
 
         if channel:
@@ -4718,6 +4723,8 @@ PROFILE_DESIGNS = {
                 (30, 16, 52), (255, 233, 255), (91, 42, 138), ("boost", "lines"), "BOOSTER"),
     "freedom": ((233, 200, 120), (233, 200, 120), (11, 37, 80), (8, 29, 63), (19, 10, 30), (255, 255, 255), (184, 32, 46),
                 (8, 29, 63), (255, 255, 255), (184, 32, 46), ("stars", "stripes", "fireworks", "rail"), "FREEDOM 12"),
+    "newyear": ((242, 201, 96), (255, 232, 170), (30, 22, 84), (14, 11, 46), (5, 4, 18), (255, 232, 170), (124, 86, 224),
+                (19, 16, 56), (255, 255, 255), (112, 62, 214), ("midnight",), "NEW YEAR 2027"),
 }
 PROFILE_W, PROFILE_H = 1400, 920
 _EMOJI_RE = re.compile("[\U00010000-\U0010FFFF☀-➿️‍⬀-⯿]")
@@ -4969,6 +4976,42 @@ def _star(draw, cx, cy, r, fill):
     draw.polygon(pts, fill=fill)
 
 
+NEW_YEAR_SPARKS = [(255, 214, 110), (255, 122, 196), (126, 200, 255), (178, 140, 255), (255, 255, 255)]
+
+
+def _firework(draw, cx, cy, r, colour, strength=1.0, spokes=24, inner=0.3, width=2):
+    """One firework burst: two rings of sparks with a bright head on each."""
+    import math
+    for ring, reach in ((0, 1.0), (1, 0.62)):
+        for i in range(spokes):
+            ang = (i + ring / 2) * math.tau / spokes
+            far = r * reach * (1.0 if i % 2 else 0.86)
+            dx, dy = math.cos(ang), math.sin(ang)
+            draw.line([(cx + dx * r * inner * reach, cy + dy * r * inner * reach), (cx + dx * far, cy + dy * far)],
+                      fill=colour + (int(120 * strength),), width=width)
+            dot = width * 1.1
+            draw.ellipse([cx + dx * far - dot, cy + dy * far - dot, cx + dx * far + dot, cy + dy * far + dot],
+                         fill=tuple((v + 255) // 2 for v in colour) + (int(235 * strength),))
+
+
+def _skyline(draw, width, base, height, fill, window, seed=2027):
+    """City rooftops with a few lit windows, standing on `base`."""
+    import random
+    rng = random.Random(seed)
+    x = 0
+    while x < width:
+        bw, bh = int(height * rng.uniform(0.28, 0.55)), int(height * rng.uniform(0.35, 1.0))
+        draw.rectangle([x, base - bh, x + bw, base], fill=fill)
+        if bh > height * 0.8:
+            draw.line([(x + bw / 2, base - bh), (x + bw / 2, base - bh - height * 0.18)], fill=fill, width=max(1, int(height * 0.02)))
+        step = max(4, int(height * 0.1))
+        for wy in range(base - bh + step, base - step, step):
+            for wx in range(x + step, x + bw - step // 2, step):
+                if rng.random() < 0.3:
+                    draw.rectangle([wx, wy, wx + step * 0.3, wy + step * 0.4], fill=window)
+        x += bw + int(height * 0.03)
+
+
 def draw_profile_image(data, avatar_bytes=None, logo_bytes=None, card_png=None):
     """The designed profile as PNG bytes. Wide (about the banner's shape) so Discord
     shows it at full width instead of shrinking it, with big text."""
@@ -5000,7 +5043,7 @@ def draw_profile_image(data, avatar_bytes=None, logo_bytes=None, card_png=None):
         ImageDraw.Draw(layer).ellipse(box, fill=colour)
         over = Image.alpha_composite(over, layer.filter(ImageFilter.GaussianBlur(radius)))
 
-    blur_blob([-W * 0.1, -H * 0.5, W * 0.55, H * 0.45], acc + (70,), 110)
+    blur_blob([-W * 0.1, -H * 0.5, W * 0.55, H * 0.45], ((124, 86, 224) if "midnight" in patterns else acc) + (70,), 110)
     if "glow" in patterns:
         blur_blob([W * 0.6, H * 0.45, W * 1.15, H * 1.25], acc + (45,), 120)
     if "boost" in patterns:
@@ -5035,6 +5078,40 @@ def draw_profile_image(data, avatar_bytes=None, logo_bytes=None, card_png=None):
     if "rail" in patterns:
         for i, x in enumerate(range(0, W, 46)):
             od.rectangle([x, 0, x + 46, 10], fill=((184, 32, 46), (245, 240, 228), (18, 48, 103))[i % 3] + (255,))
+    if "midnight" in patterns:
+        import random
+        rng = random.Random(2027)
+        blur_blob([W * 0.5, -H * 0.35, W * 1.1, H * 0.5], (150, 70, 220, 90), 120)
+        blur_blob([W * 0.1, H * 0.6, W * 0.9, H * 1.2], (242, 201, 96, 38), 120)
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow)
+        bursts = [(W - 120, 250, 150, 0), (W - 560, 40, 84, 1), (W - 330, 300, 74, 2), (W * 0.27, 56, 62, 3), (40, 352, 84, 1)]
+        for cx, cy, r, c in bursts:
+            _firework(gd, cx, cy, r, NEW_YEAR_SPARKS[c], width=3)
+        over = Image.alpha_composite(over, glow.filter(ImageFilter.GaussianBlur(9)))
+        over = Image.alpha_composite(over, glow)
+        od = ImageDraw.Draw(over)
+        # The clock, one minute to midnight.
+        cx, cy, r = W * 0.5, H * 0.6, 285
+        od.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(255, 232, 170, 46), width=6)
+        od.ellipse([cx - r + 16, cy - r + 16, cx + r - 16, cy + r - 16], outline=(255, 232, 170, 26), width=2)
+        for i in range(60):
+            ang = i * math.tau / 60
+            inner = r - (46 if i % 5 == 0 else 30)
+            od.line([(cx + math.sin(ang) * inner, cy - math.cos(ang) * inner), (cx + math.sin(ang) * (r - 22), cy - math.cos(ang) * (r - 22))],
+                    fill=(255, 232, 170, 52), width=6 if i % 5 == 0 else 2)
+        for turn, length, thick in ((-0.5 / 360, 0.5, 12), (-1 / 60, 0.76, 7)):
+            od.line([(cx, cy), (cx + math.sin(turn * math.tau) * r * length, cy - math.cos(turn * math.tau) * r * length)],
+                    fill=(255, 232, 170, 70), width=thick)
+        _skyline(od, W, H - 80, 190, (9, 7, 30, 215), (255, 214, 110, 110))
+        # Confetti, thinning out as it falls.
+        for _ in range(170):
+            x, y = rng.uniform(0, W), rng.uniform(0, 1) ** 1.7 * H * 0.8
+            size, ang = rng.uniform(4, 9), rng.uniform(0, math.pi)
+            dx, dy = math.cos(ang) * size, math.sin(ang) * size
+            od.line([(x - dx, y - dy), (x + dx, y + dy)], fill=rng.choice(NEW_YEAR_SPARKS) + (int(165 * (1 - y / H)),), width=rng.choice((4, 5, 7)))
+        for i, x in enumerate(range(0, W, 28)):
+            od.rectangle([x, 0, x + 28, 10], fill=((242, 201, 96), (255, 244, 214), (124, 86, 224))[i % 3] + (255,))
     img = Image.alpha_composite(img.convert("RGBA"), over)
     d = ImageDraw.Draw(img)
     pad = 56
@@ -5841,6 +5918,73 @@ def nickname_problem_text(
 # /RESULT
 # ------------------------------------------------------------
 
+async def save_and_post_result(guild: discord.Guild, staff, fight: dict, post):
+    """Logs a fight and posts the result with `post(embed)`. Used by /result and the website. Returns the fight's id."""
+
+    guild_id = guild.id
+
+    def records():
+        return {side: stats_record(get_fighter_stats(guild_id, fight[f"{side}_id"], fight[f"{side}_name"])) for side in ("winner", "loser")}
+
+    before = records()
+    fight_id = add_fight(guild_id, fight, "result", staff.id)
+    after = records()
+
+    try:
+        rivalry = rivalry_result_line(guild_id, fight)
+    except Exception as error:
+        print(f"Rivalry line failed: {error}")
+        rivalry = None
+
+    await post(create_result_embed(fight_id, fight, before, after, staff.display_name, rivalry))
+
+    return fight_id
+
+
+async def finish_result(guild: discord.Guild, fight_id: int, fight: dict):
+    """
+    Everything that follows a result: nicknames, votes, fight pay, bets,
+    ranking suggestions and belts. A problem here never undoes or blocks
+    the result itself. Returns notes for staff.
+    """
+
+    notes = []
+
+    try:
+        problems = await sync_nicknames(guild, [fight["winner_id"], fight["loser_id"]])
+        if problems:
+            notes.append(nickname_problem_text(problems).strip())
+    except Exception as error:
+        print(f"Nicknames after result failed: {error}")
+
+    suggestion_problem = None
+
+    try:
+        for poll_id in resolve_votes_for_fight(guild.id, get_fight(guild.id, fight_id)):
+            await refresh_vote_message(poll_id)
+
+        # Fight pay, vote rewards and bet payouts.
+        await coins_after_result(guild, get_fight(guild.id, fight_id))
+
+        suggestion_problem = await post_ranking_suggestions(guild, fight_id, fight)
+    except Exception as error:
+        print(f"After-result extras failed: {error}")
+
+    # Interim belt: the winner gets it and goes to #1. A real title
+    # fight won by the interim champion unifies the belts.
+    try:
+        belt_note = await belts_after_result(guild, fight)
+        if belt_note:
+            notes.append(belt_note)
+    except Exception as error:
+        print(f"Belt update after result failed: {error}")
+
+    if suggestion_problem:
+        notes.append(suggestion_problem)
+
+    return notes
+
+
 @bot.tree.command(
     name="result",
     description="Log a fight result."
@@ -5949,13 +6093,6 @@ async def result(
 
     try:
 
-        guild_id = interaction.guild.id
-
-        before = {
-            "winner": stats_record(get_fighter_stats(guild_id, winner_id, winner_name)),
-            "loser": stats_record(get_fighter_stats(guild_id, loser_id, loser_name)),
-        }
-
         fight = {
             "date": fight_date,
             "event": event.strip() if event and event.strip() else None,
@@ -5970,33 +6107,8 @@ async def result(
             "interim": interim_title,
         }
 
-        fight_id = add_fight(
-            guild_id,
-            fight,
-            "result",
-            interaction.user.id
-        )
-
-        after = {
-            "winner": stats_record(get_fighter_stats(guild_id, winner_id, winner_name)),
-            "loser": stats_record(get_fighter_stats(guild_id, loser_id, loser_name)),
-        }
-
-        try:
-            rivalry = rivalry_result_line(guild_id, fight)
-        except Exception as error:
-            print(f"Rivalry line failed: {error}")
-            rivalry = None
-
-        await interaction.followup.send(
-            embed=create_result_embed(
-                fight_id,
-                fight,
-                before,
-                after,
-                interaction.user.display_name,
-                rivalry
-            )
+        fight_id = await save_and_post_result(
+            interaction.guild, interaction.user, fight, lambda embed: interaction.followup.send(embed=embed)
         )
 
     except Exception as error:
@@ -6012,50 +6124,8 @@ async def result(
 
         return
 
-    problems = await sync_nicknames(
-        interaction.guild,
-        [winner_id, loser_id]
-    )
-
-    if problems:
-        await interaction.followup.send(
-            nickname_problem_text(problems).strip(),
-            ephemeral=True
-        )
-
-    # Extras after the result is safely saved; a problem here never
-    # undoes or blocks the result itself.
-    suggestion_problem = None
-
-    try:
-        for poll_id in resolve_votes_for_fight(interaction.guild.id, get_fight(interaction.guild.id, fight_id)):
-            await refresh_vote_message(poll_id)
-
-        # Fight pay, vote rewards and bet payouts.
-        await coins_after_result(interaction.guild, get_fight(interaction.guild.id, fight_id))
-
-        suggestion_problem = await post_ranking_suggestions(
-            interaction.guild,
-            fight_id,
-            fight
-        )
-    except Exception as error:
-        print(f"After-result extras failed: {error}")
-
-    # Interim belt: the winner gets it and goes to #1. A real title
-    # fight won by the interim champion unifies the belts.
-    try:
-        belt_note = await belts_after_result(interaction.guild, fight)
-        if belt_note:
-            await interaction.followup.send(belt_note, ephemeral=True)
-    except Exception as error:
-        print(f"Belt update after result failed: {error}")
-
-    if suggestion_problem:
-        await interaction.followup.send(
-            suggestion_problem,
-            ephemeral=True
-        )
+    for note in await finish_result(interaction.guild, fight_id, fight):
+        await interaction.followup.send(note, ephemeral=True)
 
 
 # ------------------------------------------------------------
@@ -7636,6 +7706,10 @@ def setup_fight_card_tables():
         if column not in have:
             cursor.execute(f"ALTER TABLE fight_cards ADD COLUMN {column} INTEGER")
 
+    # Hidden cards stay off the public website until their DMs go out (or staff show them).
+    if "hidden" not in have:
+        cursor.execute("ALTER TABLE fight_cards ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+
     db.commit()
     db.close()
 
@@ -7668,8 +7742,8 @@ def save_fight_card(
 
     if not card_id:
         cursor.execute("""
-            INSERT INTO fight_cards (guild_id, event, created_by, created_at, main_card, prelims, early_prelims)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO fight_cards (guild_id, event, created_by, created_at, main_card, prelims, early_prelims, hidden)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
         """, (guild_id, event, created_by, now_utc(), main_card, prelims, early))
 
         card_id = cursor.lastrowid
@@ -7686,6 +7760,48 @@ def save_fight_card(
     db.close()
 
     return card_id
+
+
+def fight_card_public(card):
+    """Why a saved card can be seen on the public website: "shown", "dms", "bets" or "vote". None while it's private."""
+
+    if not row_value(card, "hidden"):
+        return "shown"
+
+    key = event_key(card["event"])
+    saved = datetime.fromisoformat(card["created_at"]).timestamp()
+
+    for notice in discipline_query(
+        "SELECT event, created_at FROM card_notices WHERE guild_id = ? AND event IS NOT NULL ORDER BY id DESC LIMIT 20", (card["guild_id"],)
+    ):
+        if event_key(notice["event"]) == key and datetime.fromisoformat(notice["created_at"]).timestamp() >= saved:
+            return "dms"
+
+    # Opening the betting or the main card vote shows the fights to everyone as well.
+    for why, sql in (("bets", "SELECT event, closes_at AS ends FROM bet_markets WHERE guild_id = ? ORDER BY id DESC LIMIT 20"),
+                     ("vote", "SELECT event, deadline AS ends FROM vote_polls WHERE guild_id = ? ORDER BY id DESC LIMIT 20")):
+        for row in discipline_query(sql, (card["guild_id"],)):
+            if event_key(row["event"]) == key and (row["ends"] or 0) >= saved:
+                return why
+
+    return None
+
+
+def set_fight_card_hidden(guild_id: int, card_id: int, hidden: bool):
+    discipline_query("UPDATE fight_cards SET hidden = ? WHERE id = ? AND guild_id = ?", (1 if hidden else 0, card_id, guild_id), write=True)
+
+
+def draft_as_text(guild: discord.Guild, event: str, bouts: list, sizes: list = None):
+    """The fights on an unfinished card that have both fighters, as text to copy, Main Event first."""
+
+    ready, counts, at = [], [], 0
+    for size in (sizes or [len(bouts)]):
+        part = [bout for bout in bouts[at:at + size] if bout[0] and bout[1]]
+        ready += part
+        counts.append(len(part))
+        at += size
+
+    return card_as_text(guild, event, ready, counts if sizes else None) if ready else ""
 
 
 def get_latest_fight_card(
@@ -8923,6 +9039,8 @@ class CardBuilderView(
             content=(
                 f"💾 **Saved {self.event}** ({count} fight{'s' if count != 1 else ''}) to the records. "
                 "See it again any time with `/viewcard`."
+                + ("" if fight_card_public(discipline_query("SELECT * FROM fight_cards WHERE id = ?", (card_id,))[0]) else
+                   "\n🔒 It's private: the website shows it once the card DMs go out.")
             ),
             embed=self.embed(),
             view=CopyCardView(card_id)
@@ -10271,6 +10389,13 @@ async def vote_closer():
     except Exception as error:
         print(f"Sign-up closer error: {error}")
         note_error("Scheduled: Sign-up closer", error)
+
+    # Sign-up DMs: tell staff when a list is ready to approve.
+    try:
+        await check_outreach()
+    except Exception as error:
+        print(f"Sign-up DM check error: {error}")
+        note_error("Scheduled: Sign-up DMs", error)
 
     # Rankings update posts (Thursday / Sunday 8pm by default).
     try:
@@ -13093,6 +13218,87 @@ async def refresh_checkin_board(
 # Sending
 # ------------------------------------------------------------
 
+_card_dms_running = set()     # cards whose DMs are going out right now
+
+
+async def deliver_card_dms(guild: discord.Guild, notice, fighters: list, only: set = None):
+    """
+    Sends the "you've been selected" DMs for a card. Used by /dmlivecard, /dmfightnight and the website.
+    fighters: the whole card [(user_id, name, member or None, opponent_id)]. only: just these people.
+    Returns ([user ids sent], [(user_id, why it failed)]).
+    """
+
+    notice_id, kind = notice["id"], notice["kind"]
+    sent = []
+    failed = []
+
+    names = {user_id: name for user_id, name, _, _ in fighters}
+    spots = {user_id: spot for a, b, spot in notice_layout(notice) for user_id in (a, b)}
+    venue = notice_venue(notice) or latest_venue(guild.id, kind)
+    first = True
+
+    for user_id, name, member, opponent_id in fighters:
+
+        if only is not None and user_id not in only:
+            continue
+
+        if not first:
+            await asyncio.sleep(DM_DELAY_SECONDS)
+        first = False
+
+        # Replaced while the DMs were going out: they've had their own message.
+        row = get_card_fighter(notice_id, user_id)
+        if not row or row["opponent_id"] != opponent_id:
+            continue
+
+        if member is None:
+            failed.append((user_id, "not in the server"))
+            update_card_fighter(notice_id, user_id, dm_status="failed")
+            continue
+
+        opponent_text = None
+
+        if opponent_id:
+            opp_name = name_without_record(names.get(opponent_id, 'Your opponent'))
+            try:
+                opp_name = name_for_weight(guild.id, opponent_id, auto_weight(guild.id, user_id, opponent_id), opp_name)
+            except Exception:
+                pass
+            opponent_text = f"**{opp_name}** (<@{opponent_id}>)"
+
+        embed = create_selection_dm_embed(
+            kind,
+            opponent_text=opponent_text,
+            event=notice["event"],
+            event_date=notice["event_date"],
+            deadline=notice["deadline"],
+            spot=spots.get(user_id),
+            venue=venue
+        )
+
+        try:
+            if kind == "live_card":
+                await member.send(embed=embed, view=CheckInView(notice_id))
+            else:
+                await member.send(embed=embed)
+
+            sent.append(user_id)
+            update_card_fighter(notice_id, user_id, dm_status="sent")
+
+        except discord.Forbidden:
+            failed.append((user_id, "DMs closed"))
+            update_card_fighter(notice_id, user_id, dm_status="failed")
+
+        except Exception as error:
+            print(f"DM to {user_id} failed: {error}")
+            failed.append((user_id, "Discord error"))
+            update_card_fighter(notice_id, user_id, dm_status="failed")
+
+    await refresh_checkin_board(notice_id)
+
+    return sent, failed
+
+
 class SendDMsView(
     discord.ui.View
 ):
@@ -13194,62 +13400,11 @@ class SendDMsView(
             sections=self.sections
         )
 
-        sent = []
-        failed = []
-
-        names = {user_id: name for user_id, name, _, _ in self.fighters}
-        spots = fighter_spots(self.fighters, self.sections)
-
-        for index, (user_id, name, member, opponent_id) in enumerate(self.fighters):
-
-            if index:
-                await asyncio.sleep(DM_DELAY_SECONDS)
-
-            if member is None:
-                failed.append((user_id, "not in the server"))
-                update_card_fighter(notice_id, user_id, dm_status="failed")
-                continue
-
-            if opponent_id:
-                opp_name = name_without_record(names.get(opponent_id, 'Your opponent'))
-                try:
-                    bout_weight = auto_weight(self.guild.id if hasattr(self, "guild") and self.guild else member.guild.id, user_id, opponent_id)
-                    opp_name = name_for_weight(member.guild.id, opponent_id, bout_weight, opp_name)
-                except Exception:
-                    pass
-                opponent_text = f"**{opp_name}** (<@{opponent_id}>)"
-            else:
-                opponent_text = None
-
-            embed = create_selection_dm_embed(
-                self.kind,
-                opponent_text=opponent_text,
-                event=self.event,
-                event_date=self.event_date,
-                deadline=self.deadline,
-                spot=spots.get(user_id),
-                venue=latest_venue(self.guild.id, self.kind)
-            )
-
-            view = CheckInView(notice_id) if self.kind == "live_card" else None
-
-            try:
-                if view:
-                    await member.send(embed=embed, view=view)
-                else:
-                    await member.send(embed=embed)
-
-                sent.append(user_id)
-                update_card_fighter(notice_id, user_id, dm_status="sent")
-
-            except discord.Forbidden:
-                failed.append((user_id, "DMs closed"))
-                update_card_fighter(notice_id, user_id, dm_status="failed")
-
-            except Exception as error:
-                print(f"DM to {user_id} failed: {error}")
-                failed.append((user_id, "Discord error"))
-                update_card_fighter(notice_id, user_id, dm_status="failed")
+        _card_dms_running.add(notice_id)
+        try:
+            sent, failed = await deliver_card_dms(self.guild, get_notice(notice_id), self.fighters)
+        finally:
+            _card_dms_running.discard(notice_id)
 
         lines = [
             f"✅ **DMed {len(sent)} of {len(self.fighters)} fighters.**"
@@ -13270,8 +13425,6 @@ class SendDMsView(
         await interaction.edit_original_response(
             content="\n".join(lines)[:2000]
         )
-
-        await refresh_checkin_board(notice_id)
 
 
 def create_dm_preview_embed(
@@ -14013,6 +14166,121 @@ async def take_off_open_signups(
     return removed_from
 
 
+async def give_warning(guild: discord.Guild, member, staff_id: int, reason: str = None, send_dm: bool = True):
+    """Warns a fighter (and suspends them at the limit). Returns the lines to show staff."""
+
+    now = int(time.time())
+
+    discipline_query("""
+        INSERT INTO warnings (guild_id, user_id, reason, warned_by, created_at, active)
+        VALUES (?, ?, ?, ?, ?, 1)
+    """, (guild.id, member.id, reason, staff_id, now), write=True)
+
+    count = len(active_warnings(guild.id, member.id))
+    name = name_without_record(member.display_name)
+    lines = [f"⚠️ **Warned {name}** ({count}/{MAX_WARNINGS})."]
+    log = [f"⚠️ **{name}** (<@{member.id}>) was warned by <@{staff_id}>: **{count}/{MAX_WARNINGS}**."]
+
+    if reason:
+        log.append(f"📝 {reason}")
+
+    ends_at = None
+
+    if count >= MAX_WARNINGS:
+
+        ends_at = now + SUSPENSION_DAYS * 86400
+
+        discipline_query("""
+            INSERT INTO suspensions (guild_id, user_id, starts_at, ends_at, status, created_by)
+            VALUES (?, ?, ?, ?, 'active', ?)
+        """, (guild.id, member.id, now, ends_at, staff_id), write=True)
+
+        lines.append(f"⛔ Suspended until {time_tag(ends_at)}. They can't sign up until then.")
+        log.append(f"⛔ Suspended until {time_tag(ends_at)}.")
+
+        removed_from = await take_off_open_signups(guild, member.id)
+
+        if removed_from:
+            lines.append(f"↩️ Taken off: {', '.join(removed_from)}.")
+
+    if send_dm:
+        try:
+            await member.send(embed=create_warning_dm_embed(count, ends_at, reason))
+            lines.append("📨 DM sent.")
+        except discord.Forbidden:
+            lines.append("📭 **DM not sent**: they have DMs closed. Let them know another way.")
+        except Exception as error:
+            print(f"Warning DM failed: {error}")
+            lines.append("📭 DM not sent (Discord error).")
+    else:
+        lines.append("🔕 No DM sent (you chose not to).")
+
+    await post_staff_log(
+        guild,
+        staff_log_embed(
+            "⛔ Fighter suspended" if ends_at else "⚠️ Warning given",
+            log,
+            SUSPENDED_BANNER if ends_at else None
+        )
+    )
+
+    return lines
+
+
+async def take_warning_off(guild: discord.Guild, user_id: int, staff_id: int):
+    """Removes the newest active warning. Returns how many are left, or None if there weren't any."""
+
+    warnings_now = active_warnings(guild.id, user_id)
+
+    if not warnings_now:
+        return None
+
+    discipline_query("UPDATE warnings SET active = 0 WHERE id = ?", (warnings_now[-1]["id"],), write=True)
+    left = len(warnings_now) - 1
+
+    await post_staff_log(guild, staff_log_embed(
+        "↩️ Warning removed", [f"<@{staff_id}> removed a warning from <@{user_id}>: now **{left}/{MAX_WARNINGS}**."]))
+
+    return left
+
+
+async def lift_suspension(guild: discord.Guild, user_id: int, staff_id: int):
+    """Ends a suspension early and clears their warnings. False if they weren't suspended."""
+
+    suspension = get_active_suspension(guild.id, user_id)
+
+    if not suspension:
+        return False
+
+    discipline_query("UPDATE suspensions SET status = 'lifted' WHERE id = ?", (suspension["id"],), write=True)
+    clear_warnings(guild.id, user_id)
+
+    await post_staff_log(guild, staff_log_embed(
+        "✅ Suspension ended early", [f"<@{staff_id}> ended <@{user_id}>'s suspension. Warnings cleared."]))
+
+    return True
+
+
+async def set_away(guild: discord.Guild, user_id: int, staff_id: int, days: int = None, reason: str = None):
+    """Marks a fighter away for some days, or back (days=None). Returns the text to show staff."""
+
+    if days:
+        until = int(time.time()) + days * 86400
+        discipline_query("INSERT OR REPLACE INTO inactivity_away (guild_id, user_id, until, reason, set_by, set_at) VALUES (?, ?, ?, ?, ?, ?)",
+                         (guild.id, user_id, until, (reason or "")[:200] or None, staff_id, int(time.time())), write=True)
+        text = f"🏝️ <@{user_id}> is marked away until <t:{until}:D>. The inactivity tracker skips them until then."
+    else:
+        discipline_query("DELETE FROM inactivity_away WHERE guild_id = ? AND user_id = ?", (guild.id, user_id), write=True)
+        text = f"✅ <@{user_id}> is back on the inactivity tracker."
+
+    try:
+        await post_staff_log(guild, staff_log_embed("🏝️ Away", [f"<@{staff_id}>: {text}"]))
+    except Exception:
+        pass
+
+    return text
+
+
 class WarnConfirmView(
     discord.ui.View
 ):
@@ -14071,62 +14339,9 @@ class WarnConfirmView(
             )
             return
 
-        now = int(time.time())
-
-        discipline_query("""
-            INSERT INTO warnings (guild_id, user_id, reason, warned_by, created_at, active)
-            VALUES (?, ?, ?, ?, ?, 1)
-        """, (guild.id, member.id, self.reason, interaction.user.id, now), write=True)
-
-        count = len(active_warnings(guild.id, member.id))
-        name = name_without_record(member.display_name)
-        lines = [f"⚠️ **Warned {name}** ({count}/{MAX_WARNINGS})."]
-        log = [f"⚠️ **{name}** (<@{member.id}>) was warned by <@{interaction.user.id}>: **{count}/{MAX_WARNINGS}**."]
-
-        if self.reason:
-            log.append(f"📝 {self.reason}")
-
-        ends_at = None
-
-        if count >= MAX_WARNINGS:
-
-            ends_at = now + SUSPENSION_DAYS * 86400
-
-            discipline_query("""
-                INSERT INTO suspensions (guild_id, user_id, starts_at, ends_at, status, created_by)
-                VALUES (?, ?, ?, ?, 'active', ?)
-            """, (guild.id, member.id, now, ends_at, interaction.user.id), write=True)
-
-            lines.append(f"⛔ Suspended until {time_tag(ends_at)}. They can't sign up until then.")
-            log.append(f"⛔ Suspended until {time_tag(ends_at)}.")
-
-            removed_from = await take_off_open_signups(guild, member.id)
-
-            if removed_from:
-                lines.append(f"↩️ Taken off: {', '.join(removed_from)}.")
-
-        if self.send_dm:
-            try:
-                await member.send(embed=create_warning_dm_embed(count, ends_at, self.reason))
-                lines.append("📨 DM sent.")
-            except discord.Forbidden:
-                lines.append("📭 **DM not sent**: they have DMs closed. Let them know another way.")
-            except Exception as error:
-                print(f"Warning DM failed: {error}")
-                lines.append("📭 DM not sent (Discord error).")
-        else:
-            lines.append("🔕 No DM sent (you chose not to).")
+        lines = await give_warning(guild, member, interaction.user.id, self.reason, self.send_dm)
 
         await interaction.edit_original_response(content="\n".join(lines))
-
-        await post_staff_log(
-            guild,
-            staff_log_embed(
-                "⛔ Fighter suspended" if ends_at else "⚠️ Warning given",
-                log,
-                SUSPENDED_BANNER if ends_at else None
-            )
-        )
 
     async def cancel(self, interaction):
 
@@ -14241,35 +14456,19 @@ async def removewarning(
         )
         return
 
-    warnings_now = active_warnings(interaction.guild.id, member.id)
+    left = await take_warning_off(interaction.guild, member.id, interaction.user.id)
 
-    if not warnings_now:
+    if left is None:
         await interaction.response.send_message(
             f"**{member.display_name}** has no warnings.",
             ephemeral=True
         )
         return
 
-    discipline_query(
-        "UPDATE warnings SET active = 0 WHERE id = ?",
-        (warnings_now[-1]["id"],),
-        write=True
-    )
-
-    left = len(warnings_now) - 1
-
     await interaction.response.send_message(
         f"✅ Removed a warning from **{member.display_name}**. They now have "
         f"**{left}/{MAX_WARNINGS}**.",
         ephemeral=True
-    )
-
-    await post_staff_log(
-        interaction.guild,
-        staff_log_embed(
-            "↩️ Warning removed",
-            [f"<@{interaction.user.id}> removed a warning from <@{member.id}>: now **{left}/{MAX_WARNINGS}**."]
-        )
     )
 
 
@@ -14292,35 +14491,17 @@ async def unsuspend(
         )
         return
 
-    suspension = get_active_suspension(interaction.guild.id, member.id)
-
-    if not suspension:
+    if not await lift_suspension(interaction.guild, member.id, interaction.user.id):
         await interaction.response.send_message(
             f"**{member.display_name}** isn't suspended.",
             ephemeral=True
         )
         return
 
-    discipline_query(
-        "UPDATE suspensions SET status = 'lifted' WHERE id = ?",
-        (suspension["id"],),
-        write=True
-    )
-
-    clear_warnings(interaction.guild.id, member.id)
-
     await interaction.response.send_message(
         f"✅ **{member.display_name}** is no longer suspended and can sign up again. "
         f"Warnings cleared (0/{MAX_WARNINGS}).",
         ephemeral=True
-    )
-
-    await post_staff_log(
-        interaction.guild,
-        staff_log_embed(
-            "✅ Suspension ended early",
-            [f"<@{interaction.user.id}> ended <@{member.id}>'s suspension. Warnings cleared."]
-        )
     )
 
 
@@ -14927,27 +15108,15 @@ async def away_command(interaction: discord.Interaction, fighter: discord.Member
         await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can mark fighters away.", ephemeral=True)
         return
     guild = interaction.guild
-    if clear:
-        discipline_query("DELETE FROM inactivity_away WHERE guild_id = ? AND user_id = ?", (guild.id, fighter.id), write=True)
-        text = f"✅ {fighter.mention} is back on the inactivity tracker."
-    elif not days:
+    if not clear and not days:
         row = away_now(guild.id).get(fighter.id)
         if row:
             text = f"{fighter.mention} is away until <t:{row['until']}:D>" + (f" ({row['reason']})" if row["reason"] else "") + "."
         else:
             text = f"{fighter.mention} isn't marked away. Add `days` to mark them."
-        await interaction.response.send_message(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
-        return
     else:
-        until = int(time.time()) + days * 86400
-        discipline_query("INSERT OR REPLACE INTO inactivity_away (guild_id, user_id, until, reason, set_by, set_at) VALUES (?, ?, ?, ?, ?, ?)",
-                         (guild.id, fighter.id, until, (reason or "")[:200] or None, interaction.user.id, int(time.time())), write=True)
-        text = f"🏝️ {fighter.mention} is marked away until <t:{until}:D>. The inactivity tracker skips them until then."
+        text = await set_away(guild, fighter.id, interaction.user.id, None if clear else days, reason)
     await interaction.response.send_message(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
-    try:
-        await post_staff_log(guild, staff_log_embed("🏝️ Away", [f"{interaction.user.mention}: {text}"]))
-    except Exception:
-        pass
 
 
 async def report_missed_signup(
@@ -17945,6 +18114,10 @@ async def coins_after_result(guild: discord.Guild, fight, pay_fighters: bool = T
                 print(f"Contract finish note failed: {error}")
             await underdog_alert(guild, fight)
             await check_milestones(guild, fight)
+            try:
+                await reward_event_streaks(guild, fight)
+            except Exception as error:
+                note_error("Fight streaks", error, alert=False)
     except Exception as error:
         print(f"Coins after result failed: {error}")
 
@@ -17962,6 +18135,10 @@ async def coins_after_removal(guild: discord.Guild, fight_id: int):
             print(f"Contract undo failed: {error}")
         reverse_coins(guild.id, f"votepick:{fight_id}")
         undo_bounties(guild.id, fight_id)
+        try:
+            undo_event_streaks(guild.id, fight_id)
+        except Exception as error:
+            print(f"Fight streak undo failed: {error}")
         try:
             await undo_card_reviews(guild, fight_id)
         except Exception as error:
@@ -22147,7 +22324,7 @@ def belt_title(weight: str, belt: str):
 # Event belts that stay on someone's profile for good, given with /belt
 # (no weight class). Shown on /profile, the website, Tale of the Tape and
 # the Hall of Fame. Not on rankings.
-PROFILE_TITLES = {"freedom13": ("Freedom 12 Winner", "🏆", "freedom")}    # key: (name, emoji, theme it comes with)
+PROFILE_TITLES = {"freedom13": ("Freedom 12 Winner", "🏆", "freedom"), "everpresent": ("Ever Present", "🔥", None)}    # key: (name, emoji, theme it comes with)
 
 
 def setup_profile_title_table():
@@ -25164,12 +25341,14 @@ BADGES = ["The Finisher", "Knockout Artist", "Sub Specialist", "Underdog King", 
 
 # Every theme someone can have (gold frame and glow were sold before themes, and still work for them).
 PROFILE_STYLES = {"gold": "Gold frame", "glow": "Gold glow", "crimson": "Crimson", "ice": "Ice", "emerald": "Emerald",
-                  "neon": "Neon", "royal": "Royal", "blackout": "Blackout", "booster": "Booster", "freedom": "Freedom 12"}
+                  "neon": "Neon", "royal": "Royal", "blackout": "Blackout", "booster": "Booster", "freedom": "Freedom 12",
+                  "newyear": "New Year 2027"}
 # The ones on sale now (Profile Theme in the shop).
 PROFILE_THEMES = {key: PROFILE_STYLES[key] for key in ("crimson", "ice", "emerald", "neon", "royal", "blackout")}
 # The /profile embed colour for each theme (no theme: PFO gold).
 PROFILE_THEME_COLOURS = {"crimson": 0xD2453A, "ice": 0x6CC6EA, "emerald": 0x3FBF7F, "neon": 0xE04FD8,
-                         "royal": 0x8B7CF0, "blackout": 0xD4D4D4, "booster": 0xF47FFF, "freedom": 0xB8202E}
+                         "royal": 0x8B7CF0, "blackout": 0xD4D4D4, "booster": 0xF47FFF, "freedom": 0xB8202E,
+                         "newyear": 0xF2C960}
 
 # ---------------- owned themes ----------------
 #
@@ -25179,7 +25358,7 @@ PROFILE_THEME_COLOURS = {"crimson": 0xD2453A, "ice": 0x6CC6EA, "emerald": 0x3FBF
 # Themes bought before this was added are found from shop history.
 # (The Booster theme is separate: it's on/off in /boosterperks while boosting.)
 
-GIVEABLE_THEMES = ["crimson", "ice", "emerald", "neon", "royal", "blackout", "freedom"]
+GIVEABLE_THEMES = ["crimson", "ice", "emerald", "neon", "royal", "blackout", "freedom", "newyear"]
 
 
 def setup_owned_theme_table():
@@ -25254,26 +25433,85 @@ def current_theme_raw(guild_id: int, user_id: int):
     return rows[0]["style"] if rows else None
 
 
-@bot.tree.command(name="givetheme", description="Moderator+: give (or take back) a profile theme, or every theme, for free.")
-@app_commands.describe(member="Who gets it", theme="Which theme (or All themes)", remove="Take it away instead")
+def people_in_text(guild: discord.Guild, text: str):
+    """Everyone @mentioned in the text (or given by ID), plus everyone with an @mentioned role. Returns (members, problems)."""
+    found, problems = {}, []
+    for kind, number in re.findall(r"<@(&|!?)(\d{15,21})>", text or ""):
+        if kind == "&":
+            role = guild.get_role(int(number))
+            people = [m for m in role.members if not m.bot] if role else []
+            if not people:
+                problems.append(f"Nobody has {role.mention if role else 'that role'}.")
+            found.update((m.id, m) for m in people)
+        elif number:
+            member = guild.get_member(int(number))
+            if member and not member.bot:
+                found[member.id] = member
+            else:
+                problems.append(f"<@{number}> is a bot." if member else f"<@{number}> isn't in the server.")
+    for number in re.findall(r"\d{15,21}", re.sub(r"<[^>]*>", " ", text or "")):
+        member = guild.get_member(int(number))
+        if member and not member.bot:
+            found[member.id] = member
+        else:
+            problems.append(f"No fighter found with the ID {number}.")
+    return list(found.values()), problems
+
+
+@bot.tree.command(name="givetheme", description="Moderator+: give (or take back) a profile theme for one or many people, for free.")
+@app_commands.describe(members="@mention everyone who gets it, e.g. @Joe @Dan @Tom (an @role gives it to everyone with that role)",
+                       theme="Which theme (or All themes)", remove="Take it away instead")
 @app_commands.choices(theme=[app_commands.Choice(name="All themes", value="all")] +
                       [app_commands.Choice(name=PROFILE_STYLES[k], value=k) for k in GIVEABLE_THEMES])
-async def givetheme(interaction: discord.Interaction, member: discord.Member, theme: app_commands.Choice[str], remove: bool = False):
+async def givetheme(interaction: discord.Interaction, members: str, theme: app_commands.Choice[str], remove: bool = False):
     if not is_moderator_plus(interaction):
         await interaction.response.send_message("❌ Only Moderators and above can give themes.", ephemeral=True)
         return
+    guild = interaction.guild
+    people, problems = people_in_text(guild, members)
+    quiet = discord.AllowedMentions.none()
+    if not people:
+        await interaction.response.send_message(
+            "❌ I couldn't find anyone. @mention them in **members**, one after another, like `@Joe @Dan @Tom`.\n" + "\n".join(problems[:10]),
+            ephemeral=True, allowed_mentions=quiet)
+        return
+    await interaction.response.defer(ephemeral=True)
     keys = GIVEABLE_THEMES if theme.value == "all" else [theme.value]
     names = ", ".join(PROFILE_STYLES[k] for k in keys)
-    if remove:
+    who = f"**{people[0].display_name}**" if len(people) == 1 else f"**{len(people)} people**"
+    changed, bought = [], 0
+    for member in people:
+        have = {row["theme"]: row["source"] for row in discipline_query(
+            "SELECT theme, source FROM owned_themes WHERE guild_id = ? AND user_id = ?", (guild.id, member.id))}
+        touched = False
         for key in keys:
-            remove_owned_theme(interaction.guild.id, member.id, key)
-        await interaction.response.send_message(f"🗑️ Took **{names}** away from **{member.display_name}**.", ephemeral=True)
-        return
-    for key in keys:
-        own_theme(interaction.guild.id, member.id, key, f"given:{interaction.user.id}")
-    await interaction.response.send_message(
-        f"✅ Gave **{member.display_name}** {'every theme: ' if theme.value == 'all' else ''}**{names}**. Nothing was charged.\n"
-        f"-# They can switch between them in 🎒 My items (/shop) or My PFO on the website.", ephemeral=True)
+            if remove:
+                # Taking themes from a group never takes one somebody paid for.
+                if len(people) > 1 and have.get(key) == "shop":
+                    bought += 1
+                    continue
+                remove_owned_theme(guild.id, member.id, key)
+                touched = touched or key in have
+            elif key not in have:
+                own_theme(guild.id, member.id, key, f"given:{interaction.user.id}")
+                touched = True
+        if touched:
+            changed.append(member)
+    lines = [f"🗑️ Took **{names}** away from {who}." if remove else f"✅ Gave {who} **{names}**. Nothing was charged."]
+    if len(people) > 1:
+        listed = ", ".join(m.mention for m in changed[:40]) + (f" and {len(changed) - 40} more" if len(changed) > 40 else "")
+        lines[0] = (f"🗑️ Took **{names}** away from **{len(changed)}** of {len(people)} people." if remove
+                    else f"✅ Gave **{names}** to **{len(changed)}** of {len(people)} people. Nothing was charged.")
+        if changed:
+            lines.append(listed)
+        if len(changed) < len(people):
+            lines.append("The rest didn't have it." if remove and not bought else
+                         "Themes people bought in the shop were left alone. To take one back, name just that person." if remove else
+                         "The rest already had it.")
+    lines += problems[:10]
+    if not remove:
+        lines.append("-# They can switch between them in 🎒 My items (/shop) or My PFO on the website.")
+    await interaction.followup.send("\n".join(lines)[:2000], ephemeral=True, allowed_mentions=quiet)
 
 
 # ---------------- theme banners ----------------
@@ -25283,7 +25521,8 @@ async def givetheme(interaction: discord.Interaction, member: discord.Member, th
 # uploaded. If the website isn't running, /profile keeps the normal banner.
 # (Pillow HSV hue 0-255, saturation boost)
 PROFILE_THEME_TINTS = {"crimson": (2, 1.15), "ice": (138, 1.0), "emerald": (104, 1.05), "neon": (213, 1.35),
-                       "royal": (178, 1.15), "blackout": (None, 0), "booster": (218, 1.3), "freedom": ("freedom", 1.0)}
+                       "royal": (178, 1.15), "blackout": (None, 0), "booster": (218, 1.3), "freedom": ("freedom", 1.0),
+                       "newyear": ("newyear", 1.0)}
 
 
 def website_running():
@@ -25304,7 +25543,8 @@ def themed_banner_gif(source: bytes, theme: str) -> bytes:
     src = Image.open(_io.BytesIO(source))
     frames, durations = [], []
     glow = keep = None
-    for frame in ImageSequence.Iterator(src):
+    total = max(1, getattr(src, "n_frames", 1))
+    for number, frame in enumerate(ImageSequence.Iterator(src)):
         durations.append(frame.info.get("duration", src.info.get("duration", 60)))
         img = frame.convert("RGB")
         original = img
@@ -25340,6 +25580,33 @@ def themed_banner_gif(source: bytes, theme: str) -> bytes:
             dark = img.convert("L").point(lambda v: 255 if v < 55 else (0 if v > 125 else int(255 * (125 - v) / 70)))
             layer = glow[0].copy()
             layer.putalpha(ImageChops.multiply(glow[0].getchannel("A"), dark))
+            img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
+        elif hue == "newyear":
+            w, h = img.size
+            if not isinstance(glow, tuple):
+                # Midnight sky with the city along the bottom, on every frame.
+                sky = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                sd = ImageDraw.Draw(sky)
+                for y in range(h):
+                    t = y / h
+                    sd.line([(0, y), (w, y)], fill=(int(34 - 22 * t), int(24 - 16 * t), int(96 - 60 * t), 235))
+                _skyline(sd, w, h, int(h * 0.34), (6, 5, 22, 255), (255, 214, 110, 200))
+                glow = (sky,)
+            # Fireworks that open and fade, each at its own moment. Whole turns only, so the loop has no jump.
+            layer = glow[0].copy()
+            sparks = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            fd = ImageDraw.Draw(sparks)
+            for x, y, size, start, colour in ((0.33, 0.30, 0.30, 0.0, 0), (0.50, 0.22, 0.22, 0.35, 1), (0.68, 0.34, 0.34, 0.6, 2),
+                                              (0.84, 0.26, 0.28, 0.15, 3), (0.94, 0.42, 0.20, 0.8, 0), (0.58, 0.46, 0.18, 0.88, 4)):
+                age = (number / total + start) % 1.0 if total > 1 else 0.3
+                if age < 0.7:
+                    grown = 1 - (1 - age / 0.7) ** 3
+                    _firework(fd, w * x, h * (y + 0.06 * age), h * size * (0.15 + 0.85 * grown), NEW_YEAR_SPARKS[colour],
+                              strength=(1 - age / 0.7) ** 0.7, spokes=16, inner=0.15 + 0.55 * grown, width=max(1, h // 130))
+            layer = Image.alpha_composite(layer, sparks)
+            # Only over the dark background, so the banner's own text and logo stay clear.
+            dark = img.convert("L").point(lambda v: 255 if v < 55 else (0 if v > 125 else int(255 * (125 - v) / 70)))
+            layer.putalpha(ImageChops.multiply(layer.getchannel("A"), dark))
             img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
         elif hue is None:
             grey = img.convert("L").point(lambda v: min(255, int((v - 128) * 1.15 + 128)) if v > 0 else 0)
@@ -30568,7 +30835,11 @@ async def setup_hook():
     setup_fantasy_extras_table()
     setup_fantasy_tables()
 
+    setup_outreach_tables()
+    setup_event_streak_tables()
+
     # Buttons first, so they work even if the sync below fails.
+    bot.add_dynamic_items(OutreachButton)
     restore_signup_buttons()
     restore_checkin_buttons()
     restore_suggestion_buttons()
@@ -30609,6 +30880,10 @@ bot.setup_hook = setup_hook
 async def on_ready():
 
     restore_card_drafts()
+
+    # Fight streaks count from the first time the bot starts with them.
+    for guild in bot.guilds:
+        discipline_query("INSERT OR IGNORE INTO event_streak_start (guild_id, at) VALUES (?, ?)", (guild.id, int(time.time())), write=True)
 
     try:
         await load_coin_emoji()
@@ -32839,6 +33114,843 @@ async def web_set_rank(guild: discord.Guild, weight: str, user_id: int, rank: in
     where = "Champion" if rank == 0 and weight != P4P_WEIGHT else f"#{rank}"
     await web_staff_log(guild, staff_id, f"placed <@{user_id}> at **{where}** in **{weight}**.")
     return True, f"Placed at {where} in {weight}."
+
+
+# ============================================================
+# WEBSITE: EVENT DESK, RESULTS AND DISCIPLINE (Moderator+)
+#
+# What the website's event desk (/eventdesk) and warnings page
+# (/discipline) do. They use the same functions as /result,
+# /dmlivecard, /dmfightnight, /replacefight, /cancelfight, /warn,
+# /unsuspend and /away, so the rules are the same everywhere.
+#
+# Results entered on the website are posted in the fights-results
+# channel. RESULTS_CHANNEL in Railway changes it (name or channel ID).
+# ============================================================
+
+RESULTS_CHANNEL = os.getenv("RESULTS_CHANNEL", "fights-results").strip()
+_background_jobs = set()
+_web_result_lock = asyncio.Lock()
+_last_checkin_reminder = {}
+CHECKIN_REMINDER_GAP = 600
+
+
+def run_in_background(job):
+    """Keeps hold of the job, so it can't vanish half way through."""
+    task = asyncio.get_running_loop().create_task(job)
+    _background_jobs.add(task)
+    task.add_done_callback(_background_jobs.discard)
+    return task
+
+
+def find_results_channel(guild: discord.Guild):
+
+    if RESULTS_CHANNEL.isdigit():
+        return guild.get_channel(int(RESULTS_CHANNEL))
+
+    wanted = {role_key(RESULTS_CHANNEL)}
+    if role_key(RESULTS_CHANNEL) == "fightsresults":
+        wanted.add("fightresults")
+
+    return next((channel for channel in getattr(guild, "text_channels", []) if role_key(channel.name) in wanted), None)
+
+
+def results_logged_for(guild_id: int, pairs, since: str):
+    """{frozenset((a, b)): fight} logged for these pairs since the card was made (newest one wins)."""
+    pairs = {frozenset(pair) for pair in pairs}
+    found = {}
+    for fight in discipline_query("SELECT * FROM fights WHERE guild_id = ? AND created_at >= ? ORDER BY id", (guild_id, since)):
+        pair = frozenset((fight["winner_id"], fight["loser_id"]))
+        if pair in pairs:
+            found[pair] = fight
+    return found
+
+
+async def web_log_result(guild: discord.Guild, staff, pairs, since: str, details: dict):
+    """
+    /result from the website, posted in the results channel.
+    details: winner_id, loser_id, method, round, division, title_fight, interim, event, date.
+    Returns (ok, message).
+    """
+
+    channel = find_results_channel(guild)
+
+    if not channel:
+        return False, f"I couldn't find the {RESULTS_CHANNEL} channel, so nothing was logged. Set RESULTS_CHANNEL in Railway to its name or ID."
+
+    allowed = channel.permissions_for(guild.me)
+    if not (allowed.view_channel and allowed.send_messages and allowed.embed_links):
+        return False, f"The bot can't post in #{channel.name}, so nothing was logged. Give it View Channel, Send Messages and Embed Links there."
+
+    # One at a time, so two people (or a double tap) can't log the same fight twice.
+    async with _web_result_lock:
+
+        pair = frozenset((details["winner_id"], details["loser_id"]))
+        if pair in results_logged_for(guild.id, pairs, since):
+            return False, "That fight already has a result. Change it on the Results page."
+
+        names = {}
+        for side in ("winner", "loser"):
+            user_id = details[f"{side}_id"]
+            member = guild.get_member(user_id)
+            if member:
+                seed_record_from_nickname(guild.id, member)
+                name = name_without_record(member.display_name)
+            else:
+                name = await departed_name(user_id)
+            names[side] = name_for_weight(guild.id, user_id, details["division"], name) if details["division"] else name
+
+        fight = {**details, "winner_name": names["winner"], "loser_name": names["loser"],
+                 "title_fight": details["title_fight"] or details["interim"]}
+        problems = []
+
+        async def post(embed):
+            try:
+                await channel.send(embed=embed)
+            except Exception as error:
+                print(f"Result post failed: {error}")
+                problems.append(f"It's logged, but it couldn't be posted in #{channel.name}.")
+
+        fight_id = await save_and_post_result(guild, staff, fight, post)
+
+    problems += await finish_result(guild, fight_id, fight)
+
+    if fight["method"] in ("DRAW", "NC"):
+        text = f"{names['winner']} vs {names['loser']}: {METHOD_LABELS[fight['method']]}."
+    else:
+        text = f"{names['winner']} beat {names['loser']}."
+
+    return True, " ".join([f"{text} Logged as fight #{fight_id}" + ("." if problems else f" and posted in #{channel.name}.")]
+                          + [re.sub(r"[*_`]", "", problem).strip() for problem in problems])
+
+
+def saved_card_fighters(guild: discord.Guild, card_id: int):
+    """A saved card as DM fighters: [(user_id, name, member or None, opponent_id)], Main Event first."""
+    fighters = []
+    for a, b, _ in saved_card_bouts(card_id):
+        for me, them in ((a, b), (b, a)):
+            member = guild.get_member(me)
+            fighters.append((me, member.display_name if member else DEPARTED_NAME_CACHE.get(me, "Former fighter"), member, them))
+    return fighters
+
+
+async def web_send_card_dms(guild: discord.Guild, staff_id: int, card, kind: str, when: int):
+    """/dmlivecard or /dmfightnight for a saved card. Returns the new card notice's id; the DMs carry on in the background."""
+
+    fighters = saved_card_fighters(guild, card["id"])
+    sizes = saved_card_sizes(card)
+    timing = {"event_date": str(when)} if kind == "live_card" else {"deadline": str(when)}
+
+    notice_id = create_notice(guild.id, kind, staff_id, [(user_id, name, opponent) for user_id, name, _, opponent in fighters],
+                              event=card["event"], sections=tuple(sizes) if sizes else None, **timing)
+    _card_dms_running.add(notice_id)
+    run_in_background(_web_deliver(guild, staff_id, notice_id, fighters))
+    return notice_id
+
+
+async def _web_deliver(guild, staff_id, notice_id, fighters, only=None):
+    try:
+        notice = get_notice(notice_id)
+        sent, failed = await deliver_card_dms(guild, notice, fighters, only)
+        await web_staff_log(guild, staff_id, f"DMed **{len(sent)} of {len(only) if only is not None else len(fighters)}** fighters for "
+                            f"**{notice['event'] or 'Fight Night'}**."
+                            + ("\nCouldn't DM: " + ", ".join(f"<@{user_id}> ({why})" for user_id, why in failed) if failed else ""))
+    except Exception as error:
+        note_error("Website card DMs", error)
+    finally:
+        _card_dms_running.discard(notice_id)
+
+
+def web_resend_card_dms(guild: discord.Guild, staff_id: int, notice):
+    """Tries again for everyone who hasn't had their DM. Returns how many."""
+
+    rows = get_card_fighters(notice["id"])
+    only = {row["user_id"] for row in rows if row["dm_status"] != "sent" and not row["checked_in_at"]}
+    only -= {user_id for pair in notice_cancelled(notice) for user_id in pair}
+
+    if only and notice["id"] not in _card_dms_running:
+        _card_dms_running.add(notice["id"])
+        fighters = [(row["user_id"], row["name"], guild.get_member(row["user_id"]), row["opponent_id"]) for row in rows]
+        run_in_background(_web_deliver(guild, staff_id, notice["id"], fighters, only))
+
+    return len(only)
+
+
+def web_remind_checkins(guild: discord.Guild, staff_id: int, notice):
+    """DMs everyone on a Live Card who hasn't checked in. Returns (how many, minutes to wait or 0)."""
+
+    wait = _last_checkin_reminder.get(notice["id"], 0) + CHECKIN_REMINDER_GAP - time.time()
+    if wait > 0:
+        return 0, max(1, round(wait / 60))
+
+    off = {user_id for pair in notice_cancelled(notice) for user_id in pair}
+    waiting = [row for row in get_card_fighters(notice["id"]) if not row["checked_in_at"] and row["user_id"] not in off]
+
+    async def send():
+        sent, failed = 0, []
+        for index, row in enumerate(waiting):
+            if index:
+                await asyncio.sleep(DM_DELAY_SECONDS)
+            fresh = get_card_fighter(notice["id"], row["user_id"])
+            if not fresh or fresh["checked_in_at"]:
+                continue
+            member = guild.get_member(row["user_id"])
+            embed = discord.Embed(
+                title="⏰ Please check in", color=PFO_GOLD, timestamp=discord.utils.utcnow(),
+                description=f"You're on **{notice['event'] or 'the Live Card'}** and haven't checked in yet.\n"
+                            f"It starts {format_saved_time(notice['event_date'])}.\n\nPress **Check In** below so staff know you're coming.")
+            apply_branding(embed, banner_file=REMINDER_BANNER, author_text="PFO • LIVE CARD")
+            try:
+                if not member:
+                    raise LookupError("not in the server")
+                await member.send(embed=embed, view=CheckInView(notice["id"]))
+                sent += 1
+            except Exception as error:
+                failed.append((row["user_id"], "DMs closed" if isinstance(error, discord.Forbidden) else
+                               "not in the server" if isinstance(error, LookupError) else "Discord error"))
+        await web_staff_log(guild, staff_id, f"sent **{sent}** check-in reminder{'s' if sent != 1 else ''} for **{notice['event'] or 'the Live Card'}**."
+                            + ("\nCouldn't DM: " + ", ".join(f"<@{user_id}> ({why})" for user_id, why in failed) if failed else ""))
+
+    if waiting:
+        _last_checkin_reminder[notice["id"]] = time.time()
+        run_in_background(send())
+
+    return len(waiting), 0
+
+
+async def web_cancel_fight(guild: discord.Guild, staff_id: int, notice, a: int, b: int, cancelled: bool, dm: bool):
+    """Calls a fight off (or puts it back) on the card AND in the betting, and tells both fighters. Returns a message."""
+
+    notes = []
+    markets = set()
+
+    if cancelled:
+        for bout in discipline_query("""
+            SELECT bet_fights.* FROM bet_fights JOIN bet_markets ON bet_markets.id = bet_fights.market_id
+            WHERE bet_markets.guild_id = ? AND bet_fights.result IS NULL
+              AND ((fighter_a = ? AND fighter_b = ?) OR (fighter_a = ? AND fighter_b = ?))
+        """, (guild.id, a, b, b, a)):
+            summary = cancel_bet_fight(guild.id, bout["market_id"], bout["position"])
+            markets.add(bout["market_id"])
+            notes.append(f"{plural(summary['singles'], 'single bet')} refunded ({coins_text(summary['refunded'])} coins), "
+                         f"taken out of {plural(summary['accas'], 'accumulator')}.")
+        if frozenset((a, b)) not in notice_cancelled(notice):
+            cancel_card_bout(guild.id, notice["id"], a, b, True)
+    else:
+        low, high = sorted((a, b))
+        for row in discipline_query(
+            "SELECT * FROM cancelled_bouts WHERE guild_id = ? AND fighter_low = ? AND fighter_high = ? AND market_id IS NOT NULL AND cancelled_at >= ?",
+            (guild.id, low, high, notice_created_ts(notice))
+        ):
+            if uncancel_bet_fight(guild.id, row["market_id"], row["position"]):
+                markets.add(row["market_id"])
+        cancel_card_bout(guild.id, notice["id"], a, b, False)
+        if markets:
+            notes.append("Its bets count again (refunds taken back).")
+
+    for market_id in markets:
+        await refresh_sportsbook(market_id)
+
+    event = notice["event"] or ("Live Card" if notice["kind"] == "live_card" else "Fight Night")
+
+    if dm:
+        for me, them in ((a, b), (b, a)):
+            member, other = guild.get_member(me), guild.get_member(them)
+            other_name = name_without_record(other.display_name) if other else "your opponent"
+            embed = discord.Embed(
+                title="🚫 Your fight is off" if cancelled else "✅ Your fight is back on",
+                description=(f"Your fight against **{other_name}** on **{event}** has been cancelled. You don't need to do anything. "
+                             "Staff will be in touch if there's a new opponent for you.") if cancelled else
+                            f"Your fight against **{other_name}** on **{event}** is going ahead after all.",
+                color=PFO_GOLD)
+            embed.set_author(name="PFO • CARD CHANGE", icon_url=asset_url(LOGO_FILE))
+            try:
+                await member.send(embed=embed)
+            except Exception:
+                notes.append(f"Couldn't DM {name_without_record(member.display_name) if member else 'a fighter who has left'}.")
+
+    await refresh_checkin_board(notice["id"])
+    await web_staff_log(guild, staff_id, f"{'cancelled' if cancelled else 'put back on'} <@{a}> vs <@{b}> on **{event}**."
+                        + ("\n" + "\n".join(notes) if notes else ""))
+
+    return " ".join(["Fight cancelled." if cancelled else "The fight is back on."] + notes)
+
+
+def suggest_opponents(guild: discord.Guild, user_id: int, pool: list, limit: int = 5, cache: dict = None):
+    """The best opponents for one fighter: [{"id", "why": [..], "chance"}], best first. Pass the same cache when asking for many fighters."""
+
+    cache = cache if cache is not None else {}
+    if "blocked" not in cache:
+        cache["blocked"] = set(away_now(guild.id)) | {row["user_id"] for row in all_active_suspensions(guild.id)}
+        cache["ratings"] = compute_ratings(guild.id)
+        cache["profiles"] = {}
+
+    def profile(who):
+        if who not in cache["profiles"]:
+            cache["profiles"][who] = matchmaking_profile(guild, who)
+        return cache["profiles"][who]
+
+    def place(who):
+        return who["rank"] if who["rank"] is not None else 20
+
+    me = profile(user_id)
+    mine = rating_for(guild.id, user_id, cache["ratings"])
+    found = []
+
+    for other_id in dict.fromkeys(pool):
+
+        if other_id == user_id or other_id in cache["blocked"]:
+            continue
+
+        other = profile(other_id)
+        chance = win_chance(mine, rating_for(guild.id, other_id, cache["ratings"]))
+        same = bool(me["weight"] and me["weight"] == other["weight"])
+        cost = abs(place(me) - place(other)) + abs(me["win_rate"] - other["win_rate"]) * 10 + abs(chance - 0.5) * 12
+
+        if me["weight"] and other["weight"] and not same:
+            cost += 60
+        elif not same:
+            cost += 15
+        if me["last_opp"] == other_id or other["last_opp"] == user_id:
+            cost += 100
+
+        found.append([cost, other_id, chance, same])
+
+    # Past meetings are only looked up for the closest matches.
+    found.sort(key=lambda row: row[0])
+    found = found[:limit * 3]
+    for row in found:
+        row.append(head_to_head(guild.id, user_id, row[1]))
+        row[0] += len(row[4]) * 2
+    found.sort(key=lambda row: row[0])
+
+    result = []
+    for _, other_id, chance, same, met in found[:limit]:
+        other = profile(other_id)
+        why = [f"Both {me['weight']}"] if same else [f"Different division ({other['weight']})"] if me["weight"] and other["weight"] else []
+        reason = matchmaking_reason(guild, me, other)
+        if reason:
+            why.append(reason)
+        if not met:
+            why.append("Never fought")
+        result.append({"id": other_id, "why": why, "chance": round(chance * 100), "same": same})
+
+    return result
+
+
+# ============================================================
+# SIGN-UP DMS (comeback and last call)
+#
+# Comeback:  fighters who've missed 2 or more sign-ups in a row, while
+#            a sign-up is open. At most one every 2 weeks each.
+# Last call: fighters who've been active lately but aren't on the list,
+#            from 6 hours before the sign-up closes.
+#
+# NOTHING IS SENT BY ITSELF. The bot tells staff in pfo-bot when a list
+# is ready, and a Moderator or above approves it on the website
+# (/signupdms), where they see exactly who gets one. Fighters can turn
+# these DMs off with a button. OUTREACH=off in Railway stops the notes.
+# ============================================================
+
+OUTREACH_ON = os.getenv("OUTREACH", "on").strip().lower() not in ("off", "no", "false", "0")
+OUTREACH_KINDS = {"comeback": "Comeback", "lastcall": "Last call"}
+COMEBACK_MISSED = 2
+COMEBACK_GAP_DAYS = 14
+LAST_CALL_HOURS = 6
+LAST_CALL_ACTIVE_DAYS = 45        # signed up or fought in the last 45 days
+_outreach_running = set()
+
+
+def setup_outreach_tables():
+    db = get_db()
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS outreach_batches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            guild_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            session_id INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'ready',
+            created_at INTEGER NOT NULL,
+            decided_by INTEGER,
+            decided_at INTEGER,
+            UNIQUE(session_id, kind)
+        )
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS outreach_dms (
+            batch_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            opponent_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'queued',
+            sent_at INTEGER,
+            answer TEXT,
+            PRIMARY KEY(batch_id, user_id)
+        )
+    """)
+    db.execute("CREATE TABLE IF NOT EXISTS outreach_off (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, at INTEGER NOT NULL, "
+               "PRIMARY KEY(guild_id, user_id))")
+    db.commit()
+    db.close()
+
+
+def outreach_event(session):
+    """What the sign-up is for: its event name, or "the next Live Card"."""
+    return (session_value(session, "event_name") or "").strip() or f"the next {SIGNUP_LABELS[session['signup_type']].title()}"
+
+
+def last_call_from(session):
+    """When the last call is due, or None if the sign-up has no closing time."""
+    closes = session_value(session, "closes_at")
+    opened = parse_stamp(session["created_at"])
+    if not closes:
+        return None
+    return max(closes - LAST_CALL_HOURS * 3600, int(opened.timestamp()) + 3600 if opened else 0)
+
+
+def outreach_people(guild: discord.Guild, kind: str, session):
+    """Who would get this DM right now: [{"id", "missed", "last_fight", "last_signup", "last_dm", "opponent"}]."""
+
+    signed = set(session_signup_ids(guild, session["id"]))
+    skip = signed | {row["user_id"] for row in discipline_query("SELECT user_id FROM outreach_off WHERE guild_id = ?", (guild.id,))}
+    skip |= set(away_now(guild.id)) | {row["user_id"] for row in all_active_suspensions(guild.id)}
+    # One of these DMs per sign-up at most, whichever kind it was.
+    skip |= {row["user_id"] for row in discipline_query(
+        "SELECT user_id FROM outreach_dms JOIN outreach_batches ON outreach_batches.id = batch_id WHERE session_id = ? AND outreach_dms.status != 'skipped'",
+        (session["id"],))}
+    last_dm = {row["user_id"]: row["at"] for row in discipline_query(
+        "SELECT user_id, MAX(sent_at) AS at FROM outreach_dms JOIN outreach_batches ON outreach_batches.id = batch_id "
+        "WHERE guild_id = ? AND kind = 'comeback' AND outreach_dms.status = 'sent' GROUP BY user_id", (guild.id,))}
+    now = int(time.time())
+    people = []
+
+    if kind == "comeback":
+        cache = {}
+        for member, missed, last_fight, last_signup in find_inactive_fighters(guild, minimum_missed=COMEBACK_MISSED):
+            if member.id in skip or now - last_dm.get(member.id, 0) < COMEBACK_GAP_DAYS * 86400:
+                continue
+            best = next(iter(suggest_opponents(guild, member.id, list(signed), 1, cache)), None)
+            people.append({"id": member.id, "missed": missed, "last_fight": last_fight, "last_signup": last_signup,
+                           "last_dm": last_dm.get(member.id), "opponent": best["id"] if best and best["same"] else None})
+    else:
+        _, _, signups, fights = activity_data(guild.id)
+        # Anyone who has missed 2 or more is on the comeback list instead.
+        skip |= {row[0].id for row in find_inactive_fighters(guild, minimum_missed=COMEBACK_MISSED)}
+        since = (datetime.now(timezone.utc) - timedelta(days=LAST_CALL_ACTIVE_DAYS)).date()
+        for member in guild.members:
+            last_fight = fights.get(member.id)
+            last_signup = signups[member.id].date() if member.id in signups else None
+            if member.id in skip or not is_tracked_fighter(member) or max(filter(None, (last_fight, last_signup)), default=since) <= since:
+                continue
+            people.append({"id": member.id, "missed": 0, "last_fight": last_fight, "last_signup": last_signup,
+                           "last_dm": last_dm.get(member.id), "opponent": None})
+        people.sort(key=lambda row: max(filter(None, (row["last_fight"], row["last_signup"]))), reverse=True)
+
+    return people
+
+
+def outreach_embed(guild: discord.Guild, kind: str, session, user_id: int, opponent_id: int = None):
+
+    member = guild.get_member(user_id)
+    name = name_without_record(member.display_name) if member else "there"
+    event = outreach_event(session)
+    closes = session_value(session, "closes_at")
+
+    if kind == "comeback":
+        embed = discord.Embed(title=f"🥊 Fancy a fight, {name}?"[:250],
+                              description=f"It's been a while since your last one. Sign-ups are open for **{event}**.", color=PFO_GOLD)
+        opponent = guild.get_member(opponent_id) if opponent_id else None
+        if opponent:
+            profile = matchmaking_profile(guild, opponent_id)
+            rank = "Champion" if profile["rank"] == 0 else f"#{profile['rank']}" if profile["rank"] else ""
+            bits = [f"**{name_without_record(opponent.display_name)}**", f"{rank} {profile['weight'] or ''}".strip(), profile["record"]]
+            embed.add_field(name="A good match for you", value=" · ".join(bit for bit in bits if bit), inline=False)
+    else:
+        embed = discord.Embed(title="⏰ Last call for sign-ups",
+                              description=f"You're not on the list for **{event}** yet, {name}. Want in?", color=PFO_GOLD)
+        embed.add_field(name="Signed up so far", value=plural(get_signup_count(session["id"]), "fighter"), inline=False)
+
+    if closes:
+        embed.add_field(name="Sign-ups close", value=f"<t:{closes}:F> (<t:{closes}:R>)", inline=False)
+
+    embed.set_author(name=f"PFO • {OUTREACH_KINDS[kind].upper()}", icon_url=asset_url(LOGO_FILE))
+    embed.set_footer(text=SIGNUP_NO_GUARANTEE)
+    return embed
+
+
+class OutreachButton(discord.ui.DynamicItem[discord.ui.Button], template=r"pfo_out_(?P<what>yes|no|off|on)_(?P<batch>\d+)"):
+    """The buttons under a sign-up DM. They keep working after a restart."""
+
+    LOOKS = {"yes": ("Sign me up", discord.ButtonStyle.green), "no": ("Not this time", discord.ButtonStyle.grey),
+             "off": ("Stop these DMs", discord.ButtonStyle.grey), "on": ("Turn these DMs back on", discord.ButtonStyle.grey)}
+
+    def __init__(self, what: str, batch_id: int):
+        label, style = self.LOOKS[what]
+        super().__init__(discord.ui.Button(label=label, style=style, custom_id=f"pfo_out_{what}_{batch_id}"))
+        self.what, self.batch_id = what, batch_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["what"], int(match["batch"]))
+
+    async def callback(self, interaction):
+        text, keep = await outreach_answer(self.batch_id, interaction.user, self.what)
+        view = discord.ui.View(timeout=None)
+        for what in keep:
+            view.add_item(OutreachButton(what, self.batch_id))
+        embeds = interaction.message.embeds if interaction.message else []
+        await interaction.response.edit_message(content=text, embeds=embeds, view=view)
+
+
+def outreach_buttons(batch_id: int, what=("yes", "no", "off")):
+    view = discord.ui.View(timeout=None)
+    for name in what:
+        view.add_item(OutreachButton(name, batch_id))
+    return view
+
+
+async def outreach_answer(batch_id: int, user, what: str):
+    """Someone pressed a button on a sign-up DM. Returns (text, buttons to leave on it)."""
+
+    rows = discipline_query("SELECT * FROM outreach_batches WHERE id = ?", (batch_id,))
+    guild = bot.get_guild(rows[0]["guild_id"]) if rows else None
+    member = guild.get_member(user.id) if guild else None
+
+    if not member:
+        return "❌ This doesn't work any more.", ()
+
+    def answered(value):
+        discipline_query("UPDATE outreach_dms SET answer = ? WHERE batch_id = ? AND user_id = ?", (value, batch_id, member.id), write=True)
+
+    if what == "off":
+        discipline_query("INSERT OR IGNORE INTO outreach_off (guild_id, user_id, at) VALUES (?, ?, ?)", (guild.id, member.id, int(time.time())), write=True)
+        answered("stopped")
+        return "🔕 Done. You won't get these sign-up DMs again. Card DMs and reminders for your own fights still come.", ("on",)
+
+    if what == "on":
+        discipline_query("DELETE FROM outreach_off WHERE guild_id = ? AND user_id = ?", (guild.id, member.id), write=True)
+        answered(None)
+        return "🔔 These DMs are back on.", ("yes", "no", "off")
+
+    if what == "no":
+        answered("no")
+        return "👍 No problem. Maybe next time. Changed your mind? You can still sign up.", ("yes", "off")
+
+    session = get_session(rows[0]["session_id"])
+
+    if not session or session["active"] != 1:
+        return "❌ These sign-ups have closed.", ("off",)
+
+    suspension = get_active_suspension(guild.id, member.id)
+
+    if suspension:
+        return suspension_signup_text(suspension), ("off",)
+
+    if not add_signup(session["id"], member.id, member.display_name):
+        answered("signed")
+        return f"✅ You're already signed up for **{outreach_event(session)}**.", ()
+
+    answered("signed")
+
+    try:
+        await refresh_signup_message(guild, get_session(session["id"]), session["signup_type"])
+    except Exception as error:
+        print(f"Sign-up post refresh after DM failed: {error}")
+
+    return f"✅ You're signed up for **{outreach_event(session)}**! {SIGNUP_NO_GUARANTEE}", ()
+
+
+def approve_outreach(guild: discord.Guild, staff_id: int, kind: str, session, chosen: list):
+    """A Moderator approved the list. Starts the DMs. Returns how many, or raises CardInputError."""
+
+    allowed = {row["id"]: row["opponent"] for row in outreach_people(guild, kind, session)}
+    chosen = [user_id for user_id in dict.fromkeys(chosen) if user_id in allowed]
+
+    if not chosen:
+        raise CardInputError("Nobody on that list still needs this DM.")
+
+    now = int(time.time())
+    db = get_db()
+    try:
+        db.execute("INSERT OR IGNORE INTO outreach_batches (guild_id, kind, session_id, created_at) VALUES (?, ?, ?, ?)", (guild.id, kind, session["id"], now))
+        # Only one person can approve it, however many press at once.
+        claimed = db.execute("UPDATE outreach_batches SET status = 'sending', decided_by = ?, decided_at = ? "
+                             "WHERE session_id = ? AND kind = ? AND status IN ('ready', 'skipped')", (staff_id, now, session["id"], kind)).rowcount
+        if claimed:
+            batch_id = db.execute("SELECT id FROM outreach_batches WHERE session_id = ? AND kind = ?", (session["id"], kind)).fetchone()[0]
+            db.executemany("INSERT OR IGNORE INTO outreach_dms (batch_id, user_id, opponent_id) VALUES (?, ?, ?)",
+                           [(batch_id, user_id, allowed[user_id]) for user_id in chosen])
+        db.commit()
+    finally:
+        db.close()
+
+    if not claimed:
+        raise CardInputError("These DMs have already been sent for this sign-up.")
+
+    _outreach_running.add(batch_id)
+    run_in_background(deliver_outreach(guild, batch_id))
+    return len(chosen)
+
+
+async def deliver_outreach(guild: discord.Guild, batch_id: int):
+    """Sends a batch that staff approved. Picks up where it left off after a restart."""
+
+    _outreach_running.add(batch_id)
+
+    try:
+        batch = discipline_query("SELECT * FROM outreach_batches WHERE id = ?", (batch_id,))[0]
+
+        for row in discipline_query("SELECT * FROM outreach_dms WHERE batch_id = ? AND status = 'queued'", (batch_id,)):
+
+            user_id = row["user_id"]
+            session = get_session(batch["session_id"])
+            member = guild.get_member(user_id)
+
+            def done(status):
+                discipline_query("UPDATE outreach_dms SET status = ?, sent_at = ? WHERE batch_id = ? AND user_id = ?",
+                                 (status, int(time.time()), batch_id, user_id), write=True)
+
+            if (not member or not session or session["active"] != 1 or is_signed_up(session["id"], user_id)
+                    or discipline_query("SELECT 1 FROM outreach_off WHERE guild_id = ? AND user_id = ?", (guild.id, user_id))):
+                done("skipped")
+                continue
+
+            # Marked first, so a restart can never send the same DM twice.
+            done("error")
+            try:
+                await member.send(embed=outreach_embed(guild, batch["kind"], session, user_id, row["opponent_id"]), view=outreach_buttons(batch_id))
+                done("sent")
+            except discord.Forbidden:
+                done("closed")
+            except Exception as error:
+                print(f"Sign-up DM to {user_id} failed: {error}")
+            await asyncio.sleep(DM_DELAY_SECONDS)
+
+        discipline_query("UPDATE outreach_batches SET status = 'sent' WHERE id = ?", (batch_id,), write=True)
+        rows = discipline_query("SELECT user_id, status FROM outreach_dms WHERE batch_id = ?", (batch_id,))
+        sent = [row["user_id"] for row in rows if row["status"] == "sent"]
+        failed = [row["user_id"] for row in rows if row["status"] in ("closed", "error")]
+        await web_staff_log(guild, batch["decided_by"],
+                            f"approved the **{OUTREACH_KINDS[batch['kind']].lower()}** DMs for **{outreach_event(get_session(batch['session_id']))}**.\n"
+                            f"Sent to {len(sent)}: " + (", ".join(f"<@{user_id}>" for user_id in sent) or "nobody")
+                            + (f"\nCouldn't DM: " + ", ".join(f"<@{user_id}>" for user_id in failed) if failed else ""))
+    except Exception as error:
+        note_error("Sign-up DMs", error)
+    finally:
+        _outreach_running.discard(batch_id)
+
+
+def skip_outreach(guild: discord.Guild, staff_id: int, kind: str, session):
+    now = int(time.time())
+    discipline_query("INSERT OR IGNORE INTO outreach_batches (guild_id, kind, session_id, created_at) VALUES (?, ?, ?, ?)",
+                     (guild.id, kind, session["id"], now), write=True)
+    discipline_query("UPDATE outreach_batches SET status = 'skipped', decided_by = ?, decided_at = ? WHERE session_id = ? AND kind = ? AND status = 'ready'",
+                     (staff_id, now, session["id"], kind), write=True)
+
+
+async def check_outreach():
+    """Every minute: tells staff when a list is ready for approval, and finishes a send that a restart interrupted."""
+
+    for batch in discipline_query("SELECT * FROM outreach_batches WHERE status = 'sending'"):
+        guild = bot.get_guild(batch["guild_id"])
+        if guild and batch["id"] not in _outreach_running:
+            _outreach_running.add(batch["id"])
+            run_in_background(deliver_outreach(guild, batch["id"]))
+
+    if not OUTREACH_ON:
+        return
+
+    now = time.time()
+
+    for session in discipline_query("SELECT * FROM signup_sessions WHERE active = 1"):
+
+        guild = bot.get_guild(session["guild_id"])
+        opened = parse_stamp(session["created_at"])
+        due = last_call_from(session)
+
+        if not guild or not opened:
+            continue
+
+        have = {row["kind"] for row in discipline_query("SELECT kind FROM outreach_batches WHERE session_id = ?", (session["id"],))}
+
+        for kind, ready in (("comeback", now - opened.timestamp() >= 600), ("lastcall", bool(due and now >= due))):
+
+            if not ready or kind in have:
+                continue
+
+            people = await asyncio.to_thread(outreach_people, guild, kind, session)
+            discipline_query("INSERT OR IGNORE INTO outreach_batches (guild_id, kind, session_id, created_at) VALUES (?, ?, ?, ?)",
+                             (guild.id, kind, session["id"], int(now)), write=True)
+
+            if people:
+                embed = staff_log_embed(f"📨 {OUTREACH_KINDS[kind]} DMs ready to approve", [
+                    f"**{plural(len(people), 'fighter')}** could get a DM about **{outreach_event(session)}**.",
+                    "Nothing is sent until a Moderator or above approves it.",
+                    f"[See who and approve on the website]({BOT_SITE_URL}/signupdms)"])
+                await post_staff_log(guild, embed)
+
+
+# ============================================================
+# FIGHT STREAK REWARDS
+#
+# Fight on 3, 5 or 10 events in a row for coins, a card pack and a
+# title. Counts from when this was added. Signing up without being
+# picked keeps the streak, being away pauses it, missing a sign-up
+# ends it. Change the rewards in EVENT_STREAK_REWARDS.
+# ============================================================
+
+# events in a row: (coins, card pack or None, profile title or None)
+EVENT_STREAK_REWARDS = {3: (300, None, None), 5: (750, "pack_common", None), 10: (2000, "pack_common", "everpresent")}
+
+
+def setup_event_streak_tables():
+    db = get_db()
+    db.execute("CREATE TABLE IF NOT EXISTS event_streak_start (guild_id INTEGER PRIMARY KEY, at INTEGER NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS event_streak_breaks (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, session_id INTEGER NOT NULL, "
+               "at INTEGER NOT NULL, PRIMARY KEY(user_id, session_id))")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS event_streak_rewards (
+            guild_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            events INTEGER NOT NULL,
+            fight_id INTEGER NOT NULL,
+            at INTEGER NOT NULL,
+            pack_id INTEGER,
+            undone INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(user_id, events, fight_id)
+        )
+    """)
+    db.commit()
+    db.close()
+
+
+def event_streak_start(guild_id: int):
+    rows = discipline_query("SELECT at FROM event_streak_start WHERE guild_id = ?", (guild_id,))
+    return rows[0]["at"] if rows else None
+
+
+def note_streak_breaks(guild: discord.Guild, session):
+    """A sign-up just closed: anyone on a streak who isn't on the list and isn't away has missed it."""
+
+    start = event_streak_start(guild.id)
+    opened = parse_stamp(session["created_at"])
+
+    # Only sign-ups opened since this was added, and fighters who've fought since then.
+    if not start or not opened or opened.timestamp() < start:
+        return
+
+    signed = {row["discord_user_id"] for row in get_signups(session["id"])}
+    away = set(away_now(guild.id))
+    since = datetime.fromtimestamp(start, timezone.utc).isoformat()
+    now = int(time.time())
+
+    for row in discipline_query(
+        "SELECT winner_id AS uid FROM fights WHERE guild_id = ? AND created_at >= ? AND winner_id IS NOT NULL "
+        "UNION SELECT loser_id FROM fights WHERE guild_id = ? AND created_at >= ? AND loser_id IS NOT NULL", (guild.id, since, guild.id, since)
+    ):
+        if row["uid"] not in signed and row["uid"] not in away:
+            discipline_query("INSERT OR IGNORE INTO event_streak_breaks (guild_id, user_id, session_id, at) VALUES (?, ?, ?, ?)",
+                             (guild.id, row["uid"], session["id"], now), write=True)
+
+
+def event_streak(guild_id: int, user_id: int):
+    """(events in a row, when the streak started or 0)."""
+
+    start = event_streak_start(guild_id)
+
+    if not start:
+        return 0, 0
+
+    since = datetime.fromtimestamp(start, timezone.utc)
+    fights = [fight for fight in discipline_query(
+        "SELECT * FROM fights WHERE guild_id = ? AND (winner_id = ? OR loser_id = ?) AND source = 'result' AND created_at >= ? ORDER BY created_at, id",
+        (guild_id, user_id, user_id, since.isoformat())) if fight_day(fight) >= since.date().isoformat()]
+    timeline = [(parse_stamp(fight["created_at"]).timestamp(), fight) for fight in fights]
+    fought = {event_key(fight["event"]) for fight in fights if fight["event"]}
+
+    for row in discipline_query("SELECT * FROM event_streak_breaks WHERE guild_id = ? AND user_id = ?", (guild_id, user_id)):
+        session = get_session(row["session_id"])
+        name = event_key(session_value(session, "event_name") or "") if session else ""
+        # Booked on that card anyway, without signing up: not missed.
+        if name and name in fought:
+            continue
+        timeline.append((row["at"], None))
+
+    timeline.sort(key=lambda item: item[0])
+    count, began, last = 0, 0, None
+
+    for at, fight in timeline:
+        if fight is None:
+            count, began, last = 0, 0, None
+            continue
+        key = event_key(fight["event"] or "") or fight_day(fight)
+        # Two fights on one card count once. The same name weeks later is a new event.
+        if last and last[0] == key and at - last[1] < 4 * 86400:
+            continue
+        last = (key, at)
+        count += 1
+        if count == 1:
+            began = at
+
+    return count, began
+
+
+async def reward_event_streaks(guild: discord.Guild, fight):
+    """Called after a result is logged."""
+
+    for side in ("winner", "loser"):
+
+        user_id = fight[f"{side}_id"]
+        member = guild.get_member(user_id) if user_id else None
+
+        if not member:
+            continue
+
+        count, began = event_streak(guild.id, user_id)
+
+        for events, (coins, pack, title) in EVENT_STREAK_REWARDS.items():
+
+            if count < events:
+                continue
+
+            old = discipline_query("SELECT * FROM event_streak_rewards WHERE guild_id = ? AND user_id = ? AND events = ? AND at >= ? ORDER BY undone",
+                                   (guild.id, user_id, events, int(began)))
+
+            if any(not row["undone"] for row in old):
+                continue
+
+            # A result that was changed or logged again pays the coins again (they were taken back), but never a second pack.
+            pack_id = next((row["pack_id"] for row in old if row["pack_id"]), None)
+            first = not old
+
+            if pack and not pack_id and card_pool(guild):
+                pack_id = open_pack(guild, user_id, PACK_ITEMS[pack], 0)
+
+            discipline_query("INSERT OR REPLACE INTO event_streak_rewards (guild_id, user_id, events, fight_id, at, pack_id) VALUES (?, ?, ?, ?, ?, ?)",
+                             (guild.id, user_id, events, fight["id"], int(time.time()), pack_id), write=True)
+            add_coins(guild.id, user_id, coins, f"eventstreak:{fight['id']}")
+
+            if title:
+                discipline_query("INSERT OR IGNORE INTO profile_titles (guild_id, user_id, title, given_by, at) VALUES (?, ?, ?, NULL, ?)",
+                                 (guild.id, user_id, title, int(time.time())), write=True)
+
+            channel = find_rankings_update_channel(guild)
+
+            if first and channel:
+                got = [f"**{coins_text(coins)} coins**"] + (["a **card pack**"] if pack_id else []) + ([f"the **{PROFILE_TITLES[title][0]}** title"] if title else [])
+                embed = discord.Embed(
+                    title=f"🔥 {events} events in a row!", color=PFO_GOLD,
+                    description=f"**{name_without_record(member.display_name)}** has fought on {events} events in a row and earned "
+                                + (", ".join(got[:-1]) + " and " + got[-1] if len(got) > 1 else got[0]) + ".")
+                embed.set_author(name="PFO • FIGHT STREAK", icon_url=asset_url(LOGO_FILE))
+                try:
+                    await channel.send(embed=embed)
+                except Exception as error:
+                    print(f"Streak post failed: {error}")
+
+
+def undo_event_streaks(guild_id: int, fight_id: int):
+    reverse_coins(guild_id, f"eventstreak:{fight_id}")
+    discipline_query("UPDATE event_streak_rewards SET undone = 1 WHERE guild_id = ? AND fight_id = ?", (guild_id, fight_id), write=True)
 
 
 async def web_shop_decision(guild: discord.Guild, item_id: int, staff_id: int, approve: bool):
@@ -36512,6 +37624,85 @@ async def card_fight_autocomplete(interaction: discord.Interaction, current: str
     return choices[:25]
 
 
+async def replace_fighter(guild: discord.Guild, notice, replacing_id: int, replacing_name: str, replacement, dm_opponent: bool = True,
+                          staff_id: int = None):
+    """Swaps a fighter on a DMed card, the website and the betting, and DMs the fighters. Returns the lines to show staff."""
+
+    opponent_id = replace_on_card(notice["id"], replacing_id, replacement.id, replacement.display_name)
+    betting = replace_in_betting(guild, replacing_id, opponent_id, replacement.id) if opponent_id else []
+
+    # The saved card (used by /mainvote and /openbets) gets the new fighter too.
+    saved = get_latest_fight_card(guild.id, notice["event"]) if notice["event"] else None
+    if saved and opponent_id and event_key(saved["event"]) == event_key(notice["event"]):
+        for mine, theirs in (("fighter_a", "fighter_b"), ("fighter_b", "fighter_a")):
+            discipline_query(f"UPDATE fight_card_bouts SET {mine} = ? WHERE card_id = ? AND {mine} = ? AND {theirs} = ?",
+                             (replacement.id, saved["id"], replacing_id, opponent_id), write=True)
+
+    # DM the replacement (like the card DM, with Check In for live cards)
+    spot = None
+    for x, y, where in notice_layout(get_notice(notice["id"])):
+        if replacement.id in (x, y):
+            spot = where
+    opponent = guild.get_member(opponent_id) if opponent_id else None
+    opponent_text = None
+    if opponent_id:
+        opp_name = name_without_record(opponent.display_name) if opponent else "Your opponent"
+        opponent_text = f"**{opp_name}** (<@{opponent_id}>)"
+    embed = create_selection_dm_embed(notice["kind"], event=notice["event"], event_date=notice["event_date"], venue=notice_venue(notice),
+                                      deadline=notice["deadline"], opponent_text=opponent_text, spot=spot)
+    embed.title = "🔁 You're in as a replacement!"
+    embed.description = (f"You're replacing **{name_without_record(replacing_name)}** on this card.\n\n"
+                         + (embed.description or ""))[:4000]
+    dm_note = []
+    try:
+        if notice["kind"] == "live_card" and notice["active"]:
+            await replacement.send(embed=embed, view=CheckInView(notice["id"]))
+        else:
+            await replacement.send(embed=embed)
+        update_card_fighter(notice["id"], replacement.id, dm_status="sent")
+        dm_note.append(f"📨 DMed {replacement.mention}.")
+    except discord.Forbidden:
+        update_card_fighter(notice["id"], replacement.id, dm_status="failed")
+        dm_note.append(f"⚠️ Couldn't DM {replacement.mention} (DMs closed). Let them know another way.")
+    except Exception as error:
+        print(f"Replacement DM failed: {error}")
+        dm_note.append(f"⚠️ Couldn't DM {replacement.mention}.")
+
+    if dm_opponent and opponent:
+        try:
+            note = discord.Embed(title="🔁 Your opponent has changed",
+                                 description=f"**{name_without_record(replacing_name)}** is out. "
+                                             f"You're now fighting **{name_without_record(replacement.display_name)}** ({replacement.mention})"
+                                             + (f" at **{notice['event']}**." if notice["event"] else "."),
+                                 color=PFO_GOLD)
+            note.set_author(name="PFO • CARD CHANGE", icon_url=asset_url(LOGO_FILE))
+            await opponent.send(embed=note)
+            dm_note.append(f"📨 Told {opponent.mention} about the change.")
+        except Exception:
+            dm_note.append(f"⚠️ Couldn't DM {opponent.mention} about the change.")
+
+    card = notice["event"] or ("Live Card" if notice["kind"] == "live_card" else "Fight Night")
+    lines = [f"🔁 **{replacement.display_name}** replaces **{replacing_name}** on **{card}**"
+             + (f" against <@{opponent_id}>." if opponent_id else ".")]
+    lines.append("The website's live card and My PFO show the new fight.")
+    for item in betting:
+        bits = []
+        if item["singles"]:
+            bits.append(f"{item['singles']} single bet{'s' if item['singles'] != 1 else ''} refunded ({coins_text(item['refunded'])} coins)")
+        if item["accas"]:
+            bits.append(f"{item['accas']} accumulator{'s' if item['accas'] != 1 else ''} lost that pick")
+        lines.append(f"🎲 Betting on **{item['event']}** reopened with new odds" + (f": {', '.join(bits)}." if bits else "."))
+    lines += dm_note
+    try:
+        await post_staff_log(guild, staff_log_embed("🔁 Fighter replaced", lines + ([f"By <@{staff_id}>."] if staff_id else [])))
+    except Exception:
+        pass
+
+    await refresh_checkin_board(notice["id"])
+
+    return lines
+
+
 @bot.tree.command(name="replacefight", description="Staff: swap a fighter on a DMed card for a replacement (card, website and betting).")
 @app_commands.describe(fight="The fight (start typing a name)", replacing="Who's coming out of the fight",
                        replacement="Who's stepping in", dm_opponent="Also DM the opponent about their new opponent")
@@ -36541,69 +37732,8 @@ async def replacefight(interaction: discord.Interaction, fight: str, replacing: 
         return
     await interaction.response.defer(ephemeral=True)
 
-    opponent_id = replace_on_card(notice["id"], replacing.id, replacement.id, replacement.display_name)
-    betting = replace_in_betting(guild, replacing.id, opponent_id, replacement.id) if opponent_id else []
-
-    # DM the replacement (like the card DM, with Check In for live cards)
-    spot = None
-    for x, y, where in notice_layout(get_notice(notice["id"])):
-        if replacement.id in (x, y):
-            spot = where
-    opponent = guild.get_member(opponent_id) if opponent_id else None
-    opponent_text = None
-    if opponent_id:
-        opp_name = name_without_record(opponent.display_name) if opponent else "Your opponent"
-        opponent_text = f"**{opp_name}** (<@{opponent_id}>)"
-    embed = create_selection_dm_embed(notice["kind"], event=notice["event"], event_date=notice["event_date"], venue=notice_venue(notice),
-                                      deadline=notice["deadline"], opponent_text=opponent_text, spot=spot)
-    embed.title = "🔁 You're in as a replacement!"
-    embed.description = (f"You're replacing **{name_without_record(replacing.display_name)}** on this card.\n\n"
-                         + (embed.description or ""))[:4000]
-    dm_note = []
-    try:
-        if notice["kind"] == "live_card" and notice["active"]:
-            await replacement.send(embed=embed, view=CheckInView(notice["id"]))
-        else:
-            await replacement.send(embed=embed)
-        update_card_fighter(notice["id"], replacement.id, dm_status="sent")
-        dm_note.append(f"📨 DMed {replacement.mention}.")
-    except discord.Forbidden:
-        update_card_fighter(notice["id"], replacement.id, dm_status="failed")
-        dm_note.append(f"⚠️ Couldn't DM {replacement.mention} (DMs closed). Let them know another way.")
-    except Exception as error:
-        print(f"Replacement DM failed: {error}")
-        dm_note.append(f"⚠️ Couldn't DM {replacement.mention}.")
-
-    if dm_opponent and opponent:
-        try:
-            note = discord.Embed(title="🔁 Your opponent has changed",
-                                 description=f"**{name_without_record(replacing.display_name)}** is out. "
-                                             f"You're now fighting **{name_without_record(replacement.display_name)}** ({replacement.mention})"
-                                             + (f" at **{notice['event']}**." if notice["event"] else "."),
-                                 color=PFO_GOLD)
-            note.set_author(name="PFO • CARD CHANGE", icon_url=asset_url(LOGO_FILE))
-            await opponent.send(embed=note)
-            dm_note.append(f"📨 Told {opponent.mention} about the change.")
-        except Exception:
-            dm_note.append(f"⚠️ Couldn't DM {opponent.mention} about the change.")
-
-    card = notice["event"] or ("Live Card" if notice["kind"] == "live_card" else "Fight Night")
-    lines = [f"🔁 **{replacement.display_name}** replaces **{replacing.display_name}** on **{card}**"
-             + (f" against <@{opponent_id}>." if opponent_id else ".")]
-    lines.append("The website's live card and My PFO show the new fight.")
-    for item in betting:
-        bits = []
-        if item["singles"]:
-            bits.append(f"{item['singles']} single bet{'s' if item['singles'] != 1 else ''} refunded ({coins_text(item['refunded'])} coins)")
-        if item["accas"]:
-            bits.append(f"{item['accas']} accumulator{'s' if item['accas'] != 1 else ''} lost that pick")
-        lines.append(f"🎲 Betting on **{item['event']}** reopened with new odds" + (f": {', '.join(bits)}." if bits else "."))
-    lines += dm_note
+    lines = await replace_fighter(guild, notice, replacing.id, replacing.display_name, replacement, dm_opponent, interaction.user.id)
     await interaction.followup.send("\n".join(lines), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
-    try:
-        await post_staff_log(guild, staff_log_embed("🔁 Fighter replaced", lines))
-    except Exception:
-        pass
 
 
 # ============================================================
