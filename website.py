@@ -63,7 +63,7 @@ DISCORD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "").strip()
 LOGIN_ON = bool(SITE_URL and DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET)
 TWITCH_URL = os.getenv("TWITCH_URL", "").strip()
 WEBSITE_ON = os.getenv("WEBSITE", "on").strip().lower() not in ("off", "no", "false", "0")
-SITE_VERSION = "36"
+SITE_VERSION = "37"
 _THEME_BANNERS = {}
 COMMENTARY_ROLE = os.getenv("COMMENTARY_ROLE", "[COMMENTARY]").strip()    # who can open /commentary (plus Helper+)             # theme -> (made at, gif bytes); the bot only uses a themed banner once it's here            # bump if the styles change and browsers keep the old ones
 CACHE_SECONDS = 60            # each page is rebuilt at most once a minute
@@ -604,7 +604,15 @@ def next_event(ctx):
             gone = ctx.cancelled_pairs(ctx.gid, card["event"]) if getattr(ctx, "cancelled_pairs", None) else set()
             bouts = [x for x in bouts if frozenset((x[0], x[1])) not in gone]
             if bouts:
-                return {"name": card["event"], "when": when if when and when > now - 4 * 3600 else None, "bouts": bouts}
+                found = {"name": card["event"], "when": when if when and when > now - 4 * 3600 else None, "bouts": bouts}
+                # Cards with sections are saved Main Event first.
+                sizes = ctx.saved_card_sizes(card)
+                if sizes:
+                    everyone = ctx.get_fight_card_bouts(card["id"])
+                    spots = ctx.bout_spots(len(everyone), *sizes)
+                    found["main_first"] = True
+                    found["spots"] = [spot for b, spot in zip(everyone, spots) if frozenset((b["fighter_a"], b["fighter_b"])) not in gone]
+                return found
 
     return None
 
@@ -5210,6 +5218,7 @@ ACCOUNT_JS = r"""
         var links = '<a href="/me"><span class="nd-t">My PFO</span><span class="nd-s">Your fights, bets, fantasy and more</span></a>'
           + '<a href="/me/cards"><span class="nd-t">My cards</span><span class="nd-s">Your collection and trades</span></a>';
         if (me.levels.staff) links += '<a href="/dashboard"><span class="nd-t">Staff dashboard</span><span class="nd-s">Helper and above</span></a>';
+        if (me.levels.mod) links += '<a href="/cardbuilder"><span class="nd-t">Card builder</span><span class="nd-s">Moderator+ · live sign-ups and drag and drop card</span></a>';
         if (me.levels.commentary) links += '<a href="/commentary"><span class="nd-t">🎙️ Commentary desk</span><span class="nd-s">The card with a tale of the tape for every fight</span></a>';
         if (me.levels.senior) links += '<a href="/stats"><span class="nd-t">Site stats</span><span class="nd-s">Head Moderator+</span></a>';
         links += '<div class="nu-sep"></div><button type="button" data-out="0"><span class="nd-t">Log out</span></button><button type="button" data-out="1"><span class="nd-t">Log out everywhere</span><span class="nd-s">Every phone and computer</span></button>';
@@ -5509,7 +5518,7 @@ V2_JS = r"""
     else if (path.indexOf('/fighter/') === 0 && location.pathname !== path) label = 'Back to fighter';
     else {
       var names = { '/live': 'Live card', '/results': 'Results', '/fighters': 'Fighters', '/sportsbook': 'Sportsbook', '/fantasy': 'Fantasy',
-        '/titles': 'Titles', '/leaderboards': 'Leaderboards', '/compare': 'Head to head', '/me': 'My PFO', '/staff': 'Staff', '/dashboard': 'Staff dashboard', '/commentary': 'Commentary', '/teams': 'Teams', '/social': 'Social',
+        '/titles': 'Titles', '/leaderboards': 'Leaderboards', '/compare': 'Head to head', '/me': 'My PFO', '/staff': 'Staff', '/dashboard': 'Staff dashboard', '/commentary': 'Commentary', '/cardbuilder': 'Card builder', '/teams': 'Teams', '/social': 'Social',
         '/records': 'Records', '/awards': 'Awards', '/week': 'The week', '/hall-of-fame': 'Hall of Fame', '/': 'Home' };
       label = names[path] || null;
     }
@@ -6464,6 +6473,463 @@ COMMENTARY_JS = r"""
   });
 })();
 """
+CARDBUILDER_CSS = r"""
+/* ---------- card builder (Moderator+) ---------- */
+.cb-wrap{padding-top:36px;padding-bottom:100px}
+.cb-idx{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}
+.cb-row{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:12px 0;border-top:1px solid var(--line)}
+.cb-row:first-of-type{border-top:0}
+.cb-row b,.cb-row .muted{display:block}.cb-row .muted{font-size:13px}
+.cb-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px}
+.cb-bar .ninput{flex:1 1 260px;font-size:17px;font-weight:700;min-height:44px}
+.cb-status{font-size:13px;color:var(--muted);min-width:112px}
+.cb-status.bad{color:#FF8A8D}
+.cb-grid{display:grid;grid-template-columns:minmax(270px,340px) minmax(0,1fr);gap:22px;align-items:start}
+.cb-side{position:sticky;top:84px;max-height:calc(100vh - 100px);overflow:auto;scrollbar-width:thin;scrollbar-color:#3A3A42 transparent;border:1px solid var(--line2);border-radius:16px;background:var(--panel);padding:16px}
+.cb-live{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:0 0 12px}
+.cb-live i{width:8px;height:8px;border-radius:50%;background:#3DD68C}.cb-live.off i{background:var(--dim)}
+.cb-h{display:flex;justify-content:space-between;align-items:center;margin:18px 0 8px;font-size:12px;font-weight:800;letter-spacing:.14em;color:var(--gold)}
+.cb-side .ninput{width:100%;min-height:42px}
+.cb-list{display:flex;flex-direction:column;gap:6px;min-height:44px;border-radius:12px}
+.cb-f{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--line2);border-radius:12px;background:var(--panel2);color:var(--text);padding:7px 10px;min-height:48px;font:14px Inter,sans-serif;cursor:grab;user-select:none;-webkit-user-select:none}
+.cb-f:hover{border-color:#3A3A42}
+.cb-f.sel{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
+.cb-f.done{opacity:.62;cursor:pointer}
+.cb-f img,.cb-av{width:32px;height:32px;border-radius:50%;flex:none;object-fit:cover;background:#1C1C21;display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--muted);pointer-events:none}
+.cb-n{min-width:0;flex:1}.cb-n b,.cb-n span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cb-n b{font-weight:600}.cb-n span{font-size:12px;color:var(--muted)}
+.cb-n .cb-flag{color:#FFB454}
+.cb-grip{flex:none;color:var(--dim);font-size:18px;line-height:1;padding:8px 4px;margin:-6px -4px;touch-action:none;cursor:grab}
+.cb-tick{flex:none;color:#3DD68C}
+.cb-sizes{display:flex;flex-wrap:wrap;gap:10px 22px;padding:14px 16px;border:1px solid var(--line2);border-radius:16px;background:var(--panel);margin-bottom:18px}
+.cb-size{display:flex;align-items:center;gap:8px;font-size:14px}
+.cb-size output{min-width:22px;text-align:center;font-weight:700;font-variant-numeric:tabular-nums}
+.cb-ib{width:40px;height:40px;flex:none;display:grid;place-items:center;border:1px solid var(--line2);border-radius:10px;background:none;color:var(--text);font-size:16px;cursor:pointer}
+.cb-ib:hover{border-color:var(--gold)}.cb-ib:disabled{opacity:.35;cursor:default}
+.cb-sec{margin:0 0 26px}
+.cb-sec h2{margin:0 0 10px;font-size:22px}
+.cb-sec h2 span{color:var(--muted);font-size:15px;margin-left:8px}
+.cb-fight{border:1px solid var(--line2);border-radius:16px;background:var(--panel);padding:10px 12px;margin-bottom:10px}
+.cb-fight.over{border-color:var(--gold)}
+.cb-top{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:700;letter-spacing:.1em;color:var(--muted)}
+.cb-top .cb-lbl{flex:1}
+.cb-fight.main .cb-lbl{color:var(--gold)}
+.cb-vs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center}
+.cb-vs>em{font:700 13px Inter,sans-serif;color:var(--dim)}
+.cb-slot{border-radius:12px;min-height:50px;display:flex}
+.cb-empty{width:100%;border:1px dashed #3A3A42;border-radius:12px;background:none;color:var(--muted);font:13px Inter,sans-serif;min-height:50px;cursor:pointer}
+.cb-slot.over .cb-empty,.cb-slot.over .cb-f,.cb-list.over{border-color:var(--gold);background:rgba(201,162,74,.12)}
+.cb-picking .cb-empty{border-color:var(--gold);color:var(--text)}
+.cb-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:8px;font-size:13px;color:var(--muted)}
+.cb-foot select{background:#111115;color:var(--text);border:1px solid var(--line2);border-radius:8px;padding:6px 8px;min-height:36px;font:13px Inter,sans-serif;max-width:100%}
+.cb-warn{color:#FFB454}
+.cb-ghost{position:fixed;z-index:999;pointer-events:none;width:240px;margin:0;box-shadow:0 18px 40px rgba(0,0,0,.6);border-color:var(--gold);opacity:.96}
+.cb-dragging{cursor:grabbing;user-select:none;-webkit-user-select:none}
+.cb-wrap :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+@media (max-width:900px){
+  .cb-grid{grid-template-columns:minmax(0,1fr)}
+  .cb-side{position:static;max-height:46vh}
+}
+@media (max-width:560px){
+  .cb-vs{grid-template-columns:minmax(0,1fr)}.cb-vs>em{justify-self:center}
+}
+"""
+
+
+CARDBUILDER_JS = r"""
+(function () {
+  // ---- card builder (/cardbuilder, Moderator+) ----
+  var root = document.getElementById('cardbuilder');
+  if (!root) return;
+  var P = window.PFO, esc = P.esc, API = '/api/cardbuilder';
+  var NAMES = ['Main Card', 'Prelims', 'Early Prelims'];
+  var S = null;          // the card, as shown
+  var picked = null;     // fighter chosen by tapping (id)
+  var undo = [], dirty = 0, sending = null, timer = null, drag = null, extra = [], filter = '', failed = false, gone = false;
+
+  function get(q) {
+    return fetch(API + q, { credentials: 'same-origin' }).then(function (r) { return r.json(); })
+      .catch(function () { return { ok: false, offline: true, message: 'No connection. Trying again…' }; });
+  }
+  function draftId() { return Number(new URLSearchParams(location.search).get('draft')) || 0; }
+  function go(id) { history.pushState(null, '', '/cardbuilder' + (id ? '?draft=' + id : '')); start(); }
+  function el(id) { return document.getElementById(id); }
+
+  // ---------- first screen ----------
+  function start() {
+    S = null; picked = null; undo = []; dirty = 0; extra = []; filter = ''; failed = false; gone = false;
+    clearTimeout(timer);
+    if (draftId()) load(); else index();
+  }
+  function index() {
+    get('').then(function (d) {
+      if (draftId()) return;
+      if (!d.ok) { root.innerHTML = '<p class="cb-warn">' + esc(d.message) + '</p>'; return; }
+      function plural(n) { return n + ' fight' + (n === 1 ? '' : 's'); }
+      function row(title, sub, btn) { return '<div class="cb-row"><div><b>' + esc(title) + '</b><span class="muted">' + esc(sub) + '</span></div>' + btn + '</div>'; }
+      function box(title, rows, none) { return '<div class="pbox"><h2 class="pbox-h">' + title + '</h2><div>' + (rows.join('') || '<p class="muted">' + none + '</p>') + '</div></div>'; }
+      root.innerHTML = '<div class="cb-idx">' +
+        box('BUILD FROM SIGN-UPS', d.signups.map(function (s) {
+          return row(s.title, s.count + ' signed up · ' + (s.open ? 'open' : 'closed'),
+            '<button type="button" class="btn btn-gold btn-sm" data-open="' + s.type + '">' + (s.draft ? 'CARRY ON' : 'BUILD CARD') + '</button>');
+        }).concat([row('Blank card', 'No sign-up list', '<button type="button" class="btn btn-ghost btn-sm" data-open="">START</button>')]), '') +
+        box('UNFINISHED CARDS', d.drafts.map(function (s) {
+          return row(s.event, plural(s.fights) + ' · started by ' + s.by + (s.editing ? ' · changing a saved card' : ''),
+            '<button type="button" class="btn btn-ghost btn-sm" data-draft="' + s.id + '">OPEN</button>');
+        }), 'None. Cards started here or with /createfights show up here for 3 days.') +
+        box('SAVED CARDS', d.saved.map(function (s) {
+          return row(s.event, plural(s.fights) + ' · saved ' + s.at, '<button type="button" class="btn btn-ghost btn-sm" data-edit="' + s.id + '">EDIT</button>');
+        }), 'No saved cards yet.') + '</div>';
+    });
+  }
+  function act(body, btn) {
+    if (btn) btn.disabled = true;
+    P.post(API, body).then(function (d) {
+      if (btn) btn.disabled = false;
+      P.toast(d.message, d.ok ? 'ok' : 'bad');
+      if (d.ok) go(d.draft);
+    });
+  }
+
+  // ---------- loading and live updates ----------
+  function take(d) {
+    var keep = S ? S.fighters : {};
+    S = d;
+    Object.keys(keep).forEach(function (id) { if (!S.fighters[id]) S.fighters[id] = keep[id]; });
+  }
+  function load() {
+    var id = draftId();
+    get('?draft=' + id).then(function (d) {
+      if (id !== draftId()) return;
+      if (!d.ok) { root.innerHTML = '<p>' + esc(d.message) + '</p><button type="button" class="btn btn-ghost" data-home>ALL CARDS</button>'; return; }
+      take(d); shell(); draw(); tick();
+    });
+  }
+  function tick() { clearTimeout(timer); timer = setTimeout(poll, 4000); }
+  function poll() {
+    if (!S || gone) return;
+    if (document.hidden || dirty || sending || drag) return tick();
+    var id = S.id, rev = S.rev;
+    get('?draft=' + id + '&key=' + encodeURIComponent(S.key)).then(function (d) {
+      if (!S || S.id !== id) return;
+      if (!d.ok) {
+        status(d.message, true);
+        if (d.offline) return tick();
+        gone = true; P.toast(d.message, 'bad'); return;
+      }
+      if (!failed) status('Live · all saved');
+      // Skip it if something was changed here while waiting: that save brings its own answer.
+      if (!d.same && !dirty && !sending && !drag && S.rev === rev) {
+        var before = S.signed, other = d.rev !== rev;
+        take(d);
+        var joined = S.signed.filter(function (f) { return before.indexOf(f) < 0; });
+        if (other) { undo = []; P.toast('Card updated by someone else', 'ok'); }
+        else if (joined.length) P.toast(joined.map(function (f) { return S.fighters[f].name; }).join(', ') + ' signed up', 'ok');
+        draw();
+      }
+      tick();
+    });
+  }
+  function status(text, bad) { var s = el('cb-status'); if (s) { s.textContent = text; s.className = 'cb-status' + (bad ? ' bad' : ''); } }
+
+  // ---------- saving (by itself, half a second after a change) ----------
+  var wait = null;
+  function snapshot() { return JSON.stringify([S.bouts, S.sizes]); }
+  function change(fn) {
+    if (gone) return;
+    var before = snapshot();
+    if (fn() === false) return;
+    if (snapshot() !== before) { undo.push(before); if (undo.length > 50) undo.shift(); }
+    touched(); draw();
+  }
+  function touched() { dirty++; status('Saving…'); clearTimeout(wait); wait = setTimeout(save, 500); }
+  function save() {
+    clearTimeout(wait);
+    if (sending) return sending.then(function (ok) { return ok && dirty ? save() : ok; });
+    if (!dirty || !S) return Promise.resolve(!failed);
+    var n = dirty, id = S.id;
+    sending = P.post(API, { action: 'save', draft: id, rev: S.rev, event: S.event, bouts: S.bouts, sizes: S.sizes }).then(function (d) {
+      sending = null;
+      if (!S || S.id !== id) return false;
+      if (d.ok) {
+        failed = false;
+        if (dirty === n) { dirty = 0; take(d); status('Live · all saved'); draw(); }
+        else { dirty -= n; S.rev = d.rev; S.key = d.key; clearTimeout(wait); wait = setTimeout(save, 300); }
+        return true;
+      }
+      P.toast(d.message, 'bad'); failed = true;
+      if (/newest version|already been saved/.test(d.message)) { dirty = 0; undo = []; failed = false; load(); }
+      else { status('Not saved: ' + d.message, true); if (/connection|Slow down/.test(d.message)) wait = setTimeout(save, 5000); }
+      return false;
+    });
+    return sending;
+  }
+  window.addEventListener('beforeunload', function (e) { if (S && (dirty || sending)) { e.preventDefault(); e.returnValue = ''; } });
+
+  // ---------- changing the card ----------
+  function where(id) {
+    for (var i = 0; i < S.bouts.length; i++) for (var s = 0; s < 2; s++) if (S.bouts[i][s] === id) return { i: i, s: s };
+    return null;
+  }
+  function place(id, i, s) {
+    change(function () {
+      var from = where(id), there = S.bouts[i][s];
+      if (there === id) return false;
+      S.bouts[i][s] = id; S.bouts[i][2] = 'auto';
+      if (from) { S.bouts[from.i][from.s] = there; S.bouts[from.i][2] = 'auto'; }
+      picked = null;
+    });
+  }
+  function takeOff(id) {
+    change(function () { var f = where(id); picked = null; if (!f) return; S.bouts[f.i][f.s] = null; S.bouts[f.i][2] = 'auto'; });
+  }
+  function moveFight(from, to) {
+    if (to < 0 || to >= S.bouts.length || from === to) return;
+    change(function () { S.bouts.splice(to, 0, S.bouts.splice(from, 1)[0]); });
+  }
+  function resize(k, by) {
+    change(function () {
+      var first = S.sizes.slice(0, k).reduce(function (a, b) { return a + b; }, 0), end = first + S.sizes[k];
+      if (by > 0) {
+        if (S.bouts.length >= S.max) { P.toast('A card can have up to ' + S.max + ' fights.', 'bad'); return false; }
+        S.bouts.splice(end, 0, [null, null, null]); S.sizes[k]++; return;
+      }
+      for (var i = end - 1; i >= first; i--) if (!S.bouts[i][0] && !S.bouts[i][1]) { S.bouts.splice(i, 1); S.sizes[k]--; return; }
+      if (S.sizes[k]) P.toast('Every fight on the ' + NAMES[k] + ' has a fighter. Clear or move one first.', 'bad');
+      return false;
+    });
+  }
+
+  // ---------- drawing ----------
+  function card(id, opts) {
+    var f = S.fighters[id]; opts = opts || {};
+    var sub = [f.rank, f.record, f.streak, f.weight].filter(Boolean).join(' · ');
+    var pic = f.avatar ? '<img src="' + esc(f.avatar) + '" alt="" draggable="false">' : '<span class="cb-av">' + esc(f.name.slice(0, 1)) + '</span>';
+    return '<button type="button" class="cb-f' + (picked === id ? ' sel' : '') + (opts.done ? ' done' : '') + '" data-f="' + id + '" data-k="' + (opts.k || 'l') + id +
+      '" aria-pressed="' + (picked === id) + '">' + pic + '<span class="cb-n"><b>' + esc(f.name) + '</b><span>' + esc(sub) + '</span>' +
+      (f.flags.length ? '<span class="cb-flag">⚠ ' + esc(f.flags.join(', ')) + '</span>' : '') + '</span>' +
+      (opts.done ? '<span class="cb-tick" aria-hidden="true">✓</span>' : '<span class="cb-grip" aria-hidden="true">⠿</span>') + '</button>';
+  }
+  function shell() {
+    root.innerHTML = '<div class="cb-bar"><button type="button" class="btn btn-ghost btn-sm" data-home>← ALL CARDS</button>' +
+      '<input class="ninput" id="cb-event" maxlength="80" aria-label="Event name">' +
+      '<span class="cb-status" id="cb-status" role="status">Live · all saved</span>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-undo>UNDO</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-auto>MATCH THE REST</button>' +
+      '<button type="button" class="btn btn-gold btn-sm" data-publish>SAVE CARD</button></div>' +
+      '<div class="cb-grid"><aside class="cb-side" id="cb-side" aria-label="Fighters"><p class="cb-live" id="cb-live"></p>' +
+      '<input class="ninput" id="cb-find" type="search" placeholder="Find or add a fighter" aria-label="Find or add a fighter" autocomplete="off">' +
+      '<div id="cb-lists"></div></aside><div><div class="cb-sizes" id="cb-sizes" role="group" aria-label="Number of fights"></div><div id="cb-card"></div>' +
+      '<p class="note">Drag a fighter onto the card, or tap one and then tap a slot. Drag the ⠿ next to a fight to move it. ' +
+      'Saving puts the card in the records. If no other event is coming up, it also shows on the home page. Nobody gets a DM until you use /dmlivecard or /dmfightnight.</p>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-discard>THROW AWAY DRAFT</button></div></div>';
+    el('cb-event').value = S.event;
+    el('cb-find').value = filter;
+  }
+  function draw() {
+    if (!S || !el('cb-card')) return;
+    var active = document.activeElement, focusKey = active && active.getAttribute && active.getAttribute('data-k');
+    var name = el('cb-event');
+    if (active !== name) name.value = S.event;
+    var on = {}, q = filter.trim().toLowerCase();
+    S.bouts.forEach(function (b) { if (b[0]) on[b[0]] = 1; if (b[1]) on[b[1]] = 1; });
+    function match(id) { return !q || (S.fighters[id].name + ' ' + S.fighters[id].weight).toLowerCase().indexOf(q) >= 0; }
+    var off = S.signed.filter(function (id) { return !on[id]; });
+    var fighting = S.bouts.reduce(function (all, b) { return all.concat(b.slice(0, 2).filter(Boolean)); }, []);
+
+    var live = el('cb-live');
+    live.className = 'cb-live' + (S.session && S.session.open ? '' : ' off');
+    live.innerHTML = '<i aria-hidden="true"></i>' + (S.session
+      ? '<span><b>' + S.signed.length + '</b> signed up · ' + esc(S.session.title) + ' sign-ups ' + (S.session.open ? 'open, updating live' : 'closed') + '</span>'
+      : '<span>No sign-up list on this card. Search to add fighters.</span>');
+
+    var found = extra.filter(function (id) { return !on[id] && S.signed.indexOf(id) < 0; });
+    function list(ids, done, none) { return ids.filter(match).map(function (id) { return card(id, { done: done }); }).join('') || '<p class="muted">' + none + '</p>'; }
+    el('cb-lists').innerHTML =
+      (q && found.length ? '<h3 class="cb-h">NOT SIGNED UP</h3><div class="cb-list">' + found.map(function (id) { return card(id); }).join('') + '</div>' : '') +
+      '<h3 class="cb-h"><span>NOT FIGHTING</span><span>' + off.length + '</span></h3><div class="cb-list" data-off>' +
+      list(off, false, q ? 'No match.' : S.signed.length ? 'Everyone has a fight.' : 'Nobody yet.') + '</div>' +
+      '<h3 class="cb-h"><span>FIGHTING</span><span>' + fighting.length + '</span></h3><div class="cb-list">' + list(fighting, true, q ? 'No match.' : 'Nobody yet.') + '</div>';
+
+    el('cb-sizes').innerHTML = NAMES.map(function (n, k) {
+      return '<div class="cb-size"><span>' + n + '</span><button type="button" class="cb-ib" data-size="' + k + '" data-by="-1" data-k="s-' + k + '" aria-label="One fewer fight on the ' + n + '"' +
+        (S.sizes[k] ? '' : ' disabled') + '>−</button><output>' + S.sizes[k] + '</output><button type="button" class="cb-ib" data-size="' + k + '" data-by="1" data-k="s+' + k + '" aria-label="One more fight on the ' + n + '">+</button></div>';
+    }).join('');
+
+    var i = 0;
+    el('cb-card').innerHTML = NAMES.map(function (n, k) {
+      if (!S.sizes[k]) return '';
+      var html = '', ready = 0;
+      for (var x = 0; x < S.sizes[k]; x++, i++) { html += fight(i, k); if (S.bouts[i][0] && S.bouts[i][1]) ready++; }
+      return '<section class="cb-sec" aria-label="' + n + '"><h2 class="d">' + n.toUpperCase() + '<span>' + ready + ' of ' + S.sizes[k] + '</span></h2>' + html + '</section>';
+    }).join('') || '<p class="muted">Add some fights with the + buttons above.</p>';
+
+    root.classList.toggle('cb-picking', !!picked);
+    root.querySelector('[data-undo]').disabled = !undo.length;
+    if (focusKey) { var again = root.querySelector('[data-k="' + focusKey + '"]'); if (again) again.focus({ preventScroll: true }); }
+  }
+  function fight(i, k) {
+    var b = S.bouts[i], a = b[0], c = b[1], check = S.checks[a + '-' + c], foot = '';
+    var label = i === 0 ? 'MAIN EVENT' : i === 1 && k === 0 ? 'CO-MAIN EVENT' : 'FIGHT ' + (i + 1);
+    function slot(s) {
+      return '<div class="cb-slot" data-slot="' + i + '-' + s + '">' + (b[s] ? card(b[s], { k: 'c' })
+        : '<button type="button" class="cb-empty" data-k="e' + i + '-' + s + '">' + (picked ? 'Put here' : 'Drop a fighter here') + '</button>') + '</div>';
+    }
+    if (a && c) {
+      foot = '<div class="cb-foot"><select data-weight="' + i + '" data-k="w' + i + '" aria-label="Weight class for fight ' + (i + 1) + '">' +
+        '<option value="">' + (b[2] === 'auto' ? 'Working out weight…' : 'No weight class') + '</option>' +
+        S.weights.map(function (w) { return '<option' + (w === b[2] ? ' selected' : '') + '>' + esc(w) + '</option>'; }).join('') + '</select>' +
+        (check ? '<span>Win chance ' + check.chance + '% / ' + (100 - check.chance) + '%</span>' +
+          (check.chance > 75 || check.chance < 25 ? '<span class="cb-warn">⚠ One-sided</span>' : '') +
+          check.warnings.map(function (w) { return '<span class="cb-warn">⚠ ' + esc(w) + '</span>'; }).join('') : '') + '</div>';
+    }
+    return '<div class="cb-fight' + (i === 0 ? ' main' : '') + '" data-fight="' + i + '"><div class="cb-top"><span class="cb-grip" data-grip="' + i + '" title="Drag to move this fight">⠿</span>' +
+      '<span class="cb-lbl">' + label + '</span>' +
+      '<button type="button" class="cb-ib" data-move="' + i + '" data-by="-1" data-k="u' + i + '" aria-label="Move fight ' + (i + 1) + ' up"' + (i ? '' : ' disabled') + '>↑</button>' +
+      '<button type="button" class="cb-ib" data-move="' + i + '" data-by="1" data-k="d' + i + '" aria-label="Move fight ' + (i + 1) + ' down"' + (i < S.bouts.length - 1 ? '' : ' disabled') + '>↓</button>' +
+      '<button type="button" class="cb-ib" data-clear="' + i + '" data-k="x' + i + '" aria-label="Clear fight ' + (i + 1) + '"' + (a || c ? '' : ' disabled') + '>×</button></div>' +
+      '<div class="cb-vs">' + slot(0) + '<em>VS</em>' + slot(1) + '</div>' + foot + '</div>';
+  }
+
+  // ---------- tapping ----------
+  root.addEventListener('click', function (e) {
+    var t = e.target.closest('button'); if (!t) return;
+    function v(n) { return t.getAttribute('data-' + n); }
+    if (v('home') !== null) { save().then(function (ok) { if (ok || !S || gone || confirm('Your last change isn\'t saved. Leave anyway?')) go(0); }); return; }
+    if (v('open') !== null) return act({ action: 'open', type: v('open') }, t);
+    if (v('draft') !== null) return go(v('draft'));
+    if (v('edit') !== null) return act({ action: 'edit', card: v('edit') }, t);
+    if (!S || gone) return;
+    if (v('size') !== null) return resize(Number(v('size')), Number(v('by')));
+    if (v('move') !== null) return moveFight(Number(v('move')), Number(v('move')) + Number(v('by')));
+    if (v('clear') !== null) return change(function () { S.bouts[Number(v('clear'))] = [null, null, null]; });
+    if (v('undo') !== null) {
+      if (undo.length) { var old = JSON.parse(undo.pop()); S.bouts = old[0]; S.sizes = old[1]; touched(); draw(); }
+      return;
+    }
+    if (v('auto') !== null) {
+      t.disabled = true;
+      save().then(function (ok) { return ok && P.post(API, { action: 'auto', draft: S.id, rev: S.rev }); }).then(function (d) {
+        t.disabled = false; if (!d) return;
+        P.toast(d.message, d.ok ? 'ok' : 'bad');
+        if (d.ok) { if (d.rev !== S.rev) undo.push(snapshot()); take(d); draw(); } else load();
+      });
+      return;
+    }
+    if (v('publish') !== null || v('discard') !== null) {
+      var out = v('discard') !== null, half = S.bouts.filter(function (b) { return !b[0] !== !b[1]; }).length;
+      if (out && !confirm('Throw away this draft? It goes for everyone, in Discord too, and can\'t be undone.' + (S.editing ? ' The saved card stays as it was.' : ''))) return;
+      if (!out && half) return P.toast(half + ' fight' + (half === 1 ? ' only has' : 's only have') + ' one fighter. Add an opponent or clear it.', 'bad');
+      t.disabled = true;
+      save().then(function (ok) { return (ok || out) && P.post(API, { action: out ? 'discard' : 'publish', draft: S.id, rev: S.rev }); }).then(function (d) {
+        t.disabled = false; if (!d) return;
+        P.toast(d.message, d.ok ? 'ok' : 'bad');
+        if (d.ok) { dirty = 0; go(0); } else if (/newest version/.test(d.message)) load();
+      });
+      return;
+    }
+    var slot = t.closest('[data-slot]'), id = v('f');
+    if (slot && picked && picked !== id) { var p = slot.getAttribute('data-slot').split('-'); return place(picked, Number(p[0]), Number(p[1])); }
+    if (id) {
+      if (t.classList.contains('done')) {
+        var w = where(id), box = w && root.querySelector('[data-fight="' + w.i + '"]');
+        if (box) box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        return;
+      }
+      picked = picked === id ? null : id; draw();
+    }
+  });
+  root.addEventListener('change', function (e) {
+    var i = e.target.getAttribute('data-weight');
+    if (i !== null && S) change(function () { S.bouts[Number(i)][2] = e.target.value || null; });
+  });
+
+  // ---------- name and search ----------
+  var asking = 0;
+  root.addEventListener('input', function (e) {
+    if (!S) return;
+    if (e.target.id === 'cb-event') { if (e.target.value.trim()) { S.event = e.target.value; touched(); } else status('Give the card a name', true); }
+    if (e.target.id === 'cb-find') {
+      filter = e.target.value; extra = []; draw();
+      var mine = ++asking, q = filter.trim();
+      if (q.length < 2) return;
+      setTimeout(function () {
+        if (mine !== asking) return;
+        fetch('/api/members?q=' + encodeURIComponent(q), { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+          return Promise.all((d.results || []).map(function (m) {
+            return S.fighters[m.id] ? m.id : get('?fighter=' + m.id).then(function (x) { if (x.ok && S) S.fighters[m.id] = x.fighter; return x.ok ? m.id : null; });
+          }));
+        }).then(function (ids) { if (mine === asking && S && !drag) { extra = ids.filter(Boolean); draw(); } }).catch(function () {});
+      }, 250);
+    }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !S) return;
+    if (drag) stop(false); else if (picked) { picked = null; draw(); }
+  });
+
+  // ---------- drag and drop (mouse, pen and touch) ----------
+  root.addEventListener('pointerdown', function (e) {
+    if (!S || gone || drag || e.button) return;
+    var grip = e.target.closest('[data-grip]'), f = e.target.closest('.cb-f:not(.done)');
+    // On a phone only the ⠿ drags, so the lists can still be scrolled.
+    if (!grip && (!f || (e.pointerType === 'touch' && !e.target.closest('.cb-grip')))) return;
+    drag = { id: f && f.getAttribute('data-f'), fight: grip ? Number(grip.getAttribute('data-grip')) : null, x: e.clientX, y: e.clientY, pointer: e.pointerId, from: f || grip.closest('.cb-fight') };
+    if (e.pointerType !== 'mouse') e.preventDefault();
+  });
+  document.addEventListener('pointermove', function (e) {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    if (!drag.ghost) {
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 6) return;
+      var g = document.createElement('div');
+      if (drag.id) { g.className = 'cb-f cb-ghost'; g.innerHTML = drag.from.innerHTML; }
+      else {
+        var b = S.bouts[drag.fight];
+        g.className = 'cb-fight cb-ghost';
+        g.textContent = b.slice(0, 2).map(function (id) { return id ? S.fighters[id].name : 'Empty'; }).join(' vs ');
+      }
+      document.body.appendChild(g); drag.ghost = g;
+      document.body.classList.add('cb-dragging');
+      drag.scroll = setInterval(function () {
+        var edge = 70, dy = drag.cy < edge ? -14 : drag.cy > innerHeight - edge ? 14 : 0;
+        if (dy) { scrollBy(0, dy); aim(); }
+      }, 16);
+    }
+    drag.cx = e.clientX; drag.cy = e.clientY;
+    drag.ghost.style.left = Math.min(e.clientX + 10, innerWidth - 250) + 'px'; drag.ghost.style.top = (e.clientY + 10) + 'px';
+    aim();
+  });
+  function aim() {
+    var under = document.elementFromPoint(drag.cx, drag.cy);
+    var over = under && (drag.id ? under.closest('[data-slot],[data-off]') : under.closest('[data-fight]'));
+    // Dropping anywhere on the fighter list takes someone off the card.
+    if (drag.id && !over && under && under.closest('#cb-side')) over = root.querySelector('[data-off]');
+    if (over !== drag.over) { if (drag.over) drag.over.classList.remove('over'); if (over) over.classList.add('over'); drag.over = over; }
+  }
+  function stop(drop) {
+    var d = drag; drag = null; if (!d) return;
+    clearInterval(d.scroll); document.body.classList.remove('cb-dragging');
+    if (d.over) d.over.classList.remove('over');
+    if (!d.ghost) return;
+    d.ghost.remove();
+    // The click that follows a drag isn't a tap.
+    function eat(e) { e.stopPropagation(); e.preventDefault(); }
+    window.addEventListener('click', eat, true); setTimeout(function () { window.removeEventListener('click', eat, true); }, 0);
+    if (!drop || !d.over) return;
+    if (d.fight !== null) return moveFight(d.fight, Number(d.over.getAttribute('data-fight')));
+    var s = d.over.getAttribute('data-slot');
+    if (s) { s = s.split('-'); place(d.id, Number(s[0]), Number(s[1])); } else if (where(d.id)) takeOff(d.id);
+  }
+  document.addEventListener('pointerup', function (e) { if (drag && e.pointerId === drag.pointer) stop(true); });
+  document.addEventListener('pointercancel', function (e) { if (drag && e.pointerId === drag.pointer) stop(false); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && S) poll(); });
+  window.addEventListener('popstate', start);
+
+  P.onMe(start);
+})();
+"""
+
+
 SITE_JS += EXTRA_JS
 SITE_JS += NAV_JS
 SITE_JS += ACCOUNT_JS
@@ -6472,9 +6938,11 @@ SITE_JS += CARDS_JS
 SITE_JS += COMMENTARY_JS
 SITE_JS += OVERLAY_CTRL_JS
 SITE_JS += LIVE_TAPE_JS
+SITE_JS += CARDBUILDER_JS
 SITE_CSS += V2_CSS
 SITE_CSS += CARDS_CSS
 SITE_CSS += OVERLAY_CSS
+SITE_CSS += CARDBUILDER_CSS
 
 
 # ============================================================
@@ -8606,6 +9074,8 @@ def render_staff(ctx, viewer, query):
 
     links = ('<a class="btn btn-gold btn-sm" href="/commentary">🎙️ COMMENTARY DESK</a>'
              '<a class="btn btn-ghost btn-sm" href="/results">RESULTS (EDIT)</a><a class="btn btn-ghost btn-sm" href="/rankings">RANKINGS (EDIT)</a>')
+    if viewer.levels["mod"]:
+        links = '<a class="btn btn-gold btn-sm" href="/cardbuilder">🥊 CARD BUILDER</a>' + links
     if viewer.levels["senior"]:
         links += '<a class="btn btn-ghost btn-sm" href="/stats">SITE STATS</a>'
     level = "HEAD MODERATOR+" if viewer.levels["senior"] else "MODERATOR" if viewer.levels["mod"] else "HELPER"
@@ -8614,6 +9084,148 @@ def render_staff(ctx, viewer, query):
                      '<p class="muted l-up">Staff buttons also show on results, rankings and fighter pages while you\'re logged in. Everything you do is logged in pfo-bot.</p>') + \
         f'<div class="wrap">{sections}</div>'
     return page(ctx, "Staff", "staff", body, "PFO staff dashboard.")
+
+
+# ------------------------------------------------------------
+# Card builder /cardbuilder (Moderator+)
+#
+# Live sign-ups, who's fighting and who isn't, and a drag and drop card
+# with a set number of fights on each section. The page talks to
+# /api/cardbuilder and shares its drafts with /createfights.
+# ------------------------------------------------------------
+
+_builder_fighters = {}
+BUILDER_FIGHTER_SECONDS = 45      # records and ranks shown in the builder are at most this old
+
+
+def builder_fighter(ctx, user_id):
+    hit = _builder_fighters.get((ctx.gid, user_id))
+    if hit and time.time() - hit[0] < BUILDER_FIGHTER_SECONDS:
+        return hit[1]
+    profile = ctx.matchmaking_profile(ctx.guild, user_id)
+    member = ctx.guild.get_member(user_id)
+    rank = profile["rank"]
+    flags = []
+    if not member:
+        flags.append("Left the server")
+    if ctx.get_active_suspension(ctx.gid, user_id):
+        flags.append("Suspended")
+    if user_id in ctx.away_now(ctx.gid):
+        flags.append("Away")
+    info = {"id": str(user_id), "name": fighter_name(ctx, user_id), "avatar": avatar_url(ctx, user_id, 64) or "",
+            "weight": profile["weight"] or "", "rank": "C" if rank == 0 else f"#{rank}" if rank else "",
+            "record": profile["record"], "streak": profile["streak"] or "", "flags": flags}
+    if len(_builder_fighters) > 600:
+        _builder_fighters.clear()
+    _builder_fighters[(ctx.gid, user_id)] = (time.time(), info)
+    return info
+
+
+def builder_index(ctx, viewer):
+    """The first screen: sign-ups, unfinished cards and saved cards."""
+    signups = []
+    for kind in ("live_card", "fight_night"):
+        session = ctx.get_latest_signup_session(ctx.gid, kind)
+        if session:
+            draft = ctx.draft_for_session(ctx.gid, session)
+            signups.append({"type": kind, "title": ctx.SIGNUP_LABELS[kind].title(), "count": ctx.get_signup_count(session["id"]),
+                            "open": bool(session["active"]), "draft": draft["event"] if draft else ""})
+    drafts = []
+    for row in ctx.open_card_drafts(ctx.gid, viewer.user_id):
+        ready = sum(1 for bout in json.loads(row["bouts"]) if bout[0] and bout[1])
+        drafts.append({"id": row["id"], "event": row["event"], "fights": ready, "at": row["updated_at"],
+                       "by": player_name(ctx, row["author_id"]), "editing": bool(row["card_id"])})
+    saved = [{"id": row["id"], "event": row["event"], "fights": row["n"], "at": (row["created_at"] or "")[:10]} for row in ctx.q(
+        "SELECT fight_cards.*, (SELECT COUNT(*) FROM fight_card_bouts WHERE card_id = fight_cards.id) AS n FROM fight_cards "
+        "WHERE guild_id = ? ORDER BY id DESC LIMIT 12", (ctx.gid,))]
+    return {"ok": True, "signups": signups, "drafts": drafts, "saved": saved}
+
+
+def builder_state(ctx, draft, known=""):
+    """Everything the page shows for one card. Just {'same'} if nothing has changed since `known`."""
+    signed = ctx.draft_signup_ids(ctx.guild, draft)
+    session = ctx.get_session(draft["session_id"]) if draft["session_id"] else None
+    key = f'{draft["rev"]}.{_hash(json.dumps([signed, bool(session and session["active"])]))[:12]}'
+    if known == key:
+        return {"ok": True, "same": True}
+    bouts = json.loads(draft["bouts"])
+    sizes = ctx.card_sizes(bouts, json.loads(draft["sizes"] or "null"))
+    fighters = {str(uid): builder_fighter(ctx, uid) for uid in dict.fromkeys(signed + [u for bout in bouts for u in bout[:2] if u])}
+    ratings, checks, profiles = None, {}, {}
+    for a, b, _ in bouts:
+        if not (a and b):
+            continue
+        warnings = ctx.card_fight_warnings(ctx.guild, a, b, profiles)
+        if session:
+            warnings += [f'{fighters[str(u)]["name"]} isn\'t signed up' for u in (a, b) if u not in signed]
+        ratings = ratings if ratings is not None else ctx.compute_ratings(ctx.gid)
+        chance = round(100 * ctx.win_chance(ctx.rating_for(ctx.gid, a, ratings), ctx.rating_for(ctx.gid, b, ratings)))
+        checks[f"{a}-{b}"] = {"warnings": warnings, "chance": chance}
+    return {
+        "ok": True, "key": key, "id": draft["id"], "rev": draft["rev"], "event": draft["event"], "sizes": sizes,
+        "bouts": [[str(a) if a else None, str(b) if b else None, w] for a, b, w in bouts],
+        "signed": [str(uid) for uid in signed], "fighters": fighters, "checks": checks,
+        "session": {"title": ctx.SIGNUP_LABELS[session["signup_type"]].title(), "open": bool(session["active"])} if session else None,
+        "editing": bool(draft["card_id"]), "max": ctx.CARD_MAX_FIGHTS, "weights": list(ctx.DIVISION_NAMES),
+    }
+
+
+def builder_clean(ctx, draft, body):
+    """Checks a card sent by the page. Returns (event, bouts, sizes) or raises ActionError."""
+    event = " ".join(str(body.get("event") or "").split())[:80]
+    if not event:
+        raise ActionError("Give the card a name.")
+    raw, sizes = body.get("bouts"), body.get("sizes")
+    if not isinstance(raw, list) or len(raw) > ctx.CARD_MAX_FIGHTS:
+        raise ActionError(f"A card can have up to {ctx.CARD_MAX_FIGHTS} fights.")
+    if (not isinstance(sizes, list) or len(sizes) != 3 or any(type(n) is not int or n < 0 for n in sizes) or sum(sizes) != len(raw)):
+        raise ActionError("The fight numbers don't add up. Refresh the page and try again.")
+    old = json.loads(draft["bouts"])
+    known = {uid for bout in old for uid in bout[:2] if uid}
+    seen, bouts = set(), []
+    for bout in raw:
+        if not isinstance(bout, list) or len(bout) != 3:
+            raise ActionError("That card couldn't be read. Refresh the page and try again.")
+        ids = [_int(uid, 0) if uid else None for uid in bout[:2]]
+        for uid in ids:
+            if uid is None:
+                continue
+            member = ctx.guild.get_member(uid)
+            if uid not in known and (not member or member.bot):
+                raise ActionError("One of those fighters isn't in the server.")
+            if uid in seen:
+                raise ActionError(f"{fighter_name(ctx, uid)} is on the card twice.")
+            seen.add(uid)
+        weight = bout[2]
+        if weight == "auto":
+            weight = ctx.auto_weight(ctx.gid, *ids) if all(ids) else None
+        elif weight not in ctx.DIVISION_NAMES:
+            weight = None
+        bouts.append([*ids, weight if any(ids) else None])
+    return event, bouts, sizes
+
+
+def builder_auto(ctx, draft):
+    """Fills the empty slots with suggested fights. Returns (added, left over), or (None, 0) if someone else changed the card."""
+    bouts = json.loads(draft["bouts"])
+    sizes = ctx.card_sizes(bouts, json.loads(draft["sizes"] or "null"))
+    paired = {uid for bout in bouts for uid in bout[:2] if uid}
+    blocked = paired | set(ctx.away_now(ctx.gid)) | {row["user_id"] for row in ctx.all_active_suspensions(ctx.gid)}
+    suggested, _ = ctx.suggest_fights(ctx.guild, [uid for uid in ctx.draft_signup_ids(ctx.guild, draft) if uid not in blocked])
+    new = [[a, b, weight or ctx.auto_weight(ctx.gid, a, b)] for weight, pairs in suggested.items() for a, b, _ in pairs]
+    added = ctx.add_bouts_to_card(bouts, sizes, new, False)
+    if added and not ctx.write_card_draft(draft["id"], draft["rev"], bouts=bouts, sizes=sizes):
+        return None, 0
+    return added, len(new) - added
+
+
+def render_cardbuilder(ctx, viewer, query):
+    body = page_hero("STAFF · MODERATOR+", "CARD BUILDER", "CARD",
+                     '<p class="muted l-up">Live sign-ups on the left, the card on the right. It\'s the same card as '
+                     '<b>/createfights</b>, so you can start here and carry on in Discord.</p>') + """
+<div class="wrap cb-wrap" id="cardbuilder"><p class="muted" role="status">Loading…</p></div>
+<noscript><p class="wrap muted">The card builder needs JavaScript.</p></noscript>"""
+    return page(ctx, "Card builder", "staff", body, "Build a PFO fight card.")
 
 
 # ------------------------------------------------------------
@@ -9818,6 +10430,110 @@ def add_page_routes(app, bot, g, serve, html_response):
             g["discipline_query"]("DELETE FROM staff_notes WHERE id = ?", (row["id"],), write=True)
             return {"ok": True, "message": "Note deleted."}
         raise ActionError("Unknown action.")
+
+    # ---------------- card builder (Moderator+) ----------------
+    # Works on the same drafts as /createfights, so a card can be started
+    # here and carried on in Discord, or the other way round.
+
+    async def cardbuilder_page(request):
+        return await personal(request, "Card builder", render_cardbuilder, "mod", "The card builder is for Moderators and above.")
+
+    def builder_draft(viewer, draft_id):
+        draft = g["get_card_draft"](_int(draft_id, 0))
+        if not draft or draft["guild_id"] != guild().id or not (draft["shared"] or draft["author_id"] == viewer.user_id):
+            raise ActionError("This card has already been saved or thrown away.", 404)
+        return draft
+
+    def builder_check(viewer, body):
+        """The draft, as long as this page has the newest version of it."""
+        draft = builder_draft(viewer, body.get("draft"))
+        if draft["rev"] != _int(body.get("rev"), -1):
+            raise ActionError("Someone else just changed this card. Here's the newest version.", 409)
+        return draft
+
+    async def cardbuilder_state(request):
+        viewer = viewer_for(bot, g, request)
+        if not viewer.ok or not viewer.levels["mod"]:
+            return jres({"ok": False, "message": "The card builder is for Moderators and above."}, 403)
+        try:
+            if request.query.get("fighter"):
+                member = guild().get_member(_int(request.query["fighter"], 0))
+                if not member or member.bot:
+                    raise ActionError("That member isn't in the server.", 404)
+                return jres({"ok": True, "fighter": await asyncio.to_thread(builder_fighter, Ctx(g, guild()), member.id)})
+            if not request.query.get("draft"):
+                return jres(await asyncio.to_thread(builder_index, Ctx(g, guild()), viewer))
+            draft = builder_draft(viewer, request.query["draft"])
+            return jres(await asyncio.to_thread(builder_state, Ctx(g, guild()), draft, request.query.get("key", "")))
+        except ActionError as error:
+            return jres({"ok": False, "message": error.message}, error.status)
+
+    @action_route(bot, g, need="mod", bucket="cardbuilder", limit=120, window=60)
+    async def cardbuilder_action(viewer, body, request):
+        gd = guild()
+        what = body.get("action")
+        wrong = g["CardInputError"]
+
+        if what == "open":
+            # Carry on with the unfinished card for this sign-up, or start one.
+            kind = body.get("type") if body.get("type") in g["SIGNUP_LABELS"] else None
+            session = g["get_latest_signup_session"](gd.id, kind) if kind else None
+            if not body.get("fresh"):
+                old = g["draft_for_session"](gd.id, session) if kind and session else None
+                if old:
+                    return {"ok": True, "draft": old["id"], "message": f"Carrying on with {old['event']}."}
+            bouts, sizes = g["resize_card"]([], [0, 0, 0], [5, 4, 0])
+            draft_id = g["create_card_draft"](
+                gd.id, viewer.user_id, g["default_card_name"](kind), [], kind, True, session["id"] if session else None, bouts, sizes)
+            return {"ok": True, "draft": draft_id, "message": "New card started."}
+
+        if what == "edit":
+            rows = g["discipline_query"]("SELECT * FROM fight_cards WHERE id = ? AND guild_id = ?", (_int(body.get("card"), 0), gd.id))
+            if not rows:
+                raise ActionError("That card doesn't exist any more.")
+            card = rows[0]
+            for old in g["open_card_drafts"](gd.id):
+                if old["card_id"] == card["id"] and old["shared"]:
+                    return {"ok": True, "draft": old["id"], "message": f"Carrying on with {old['event']}."}
+            bouts = [list(bout) for bout in g["saved_card_bouts"](card["id"])]
+            draft_id = g["create_card_draft"](gd.id, viewer.user_id, card["event"], [], None, True, None, bouts,
+                                              g["saved_card_sizes"](card), card["id"])
+            return {"ok": True, "draft": draft_id, "message": f"Editing {card['event']}."}
+
+        draft = builder_check(viewer, body)
+
+        if what == "save":
+            event, bouts, sizes = await asyncio.to_thread(builder_clean, Ctx(g, gd), draft, body)
+            if not g["write_card_draft"](draft["id"], draft["rev"], event=event, bouts=bouts, sizes=sizes):
+                raise ActionError("Someone else just changed this card. Here's the newest version.", 409)
+        elif what == "auto":
+            added, left = await asyncio.to_thread(builder_auto, Ctx(g, gd), draft)
+            if added is None:
+                raise ActionError("Someone else just changed this card. Here's the newest version.", 409)
+        elif what == "publish":
+            try:
+                card_id, count = g["publish_card_draft"](gd, draft, viewer.user_id)
+            except wrong as error:
+                raise ActionError(str(error))
+            _cache.clear()
+            await g["web_staff_log"](gd, viewer.user_id, f"{'changed' if draft['card_id'] else 'saved'} the card **{draft['event']}** "
+                                                         f"({count} fight{'s' if count != 1 else ''}). See it with `/viewcard`.")
+            return {"ok": True, "message": f"Saved {draft['event']} ({count} fight{'s' if count != 1 else ''}).", "card": card_id}
+        elif what == "discard":
+            g["discipline_query"]("DELETE FROM card_drafts WHERE id = ? AND rev = ?", (draft["id"], draft["rev"]), write=True)
+            return {"ok": True, "message": "Draft thrown away."}
+        else:
+            raise ActionError("Unknown action.")
+
+        state = await asyncio.to_thread(builder_state, Ctx(g, gd), builder_draft(viewer, draft["id"]))
+        if what == "auto":
+            state["message"] = (f"Added {added} suggested fight{'s' if added != 1 else ''}." if added else "Nothing to add.") + \
+                (f" {left} more would fit if you add fight slots." if left else "")
+        return state
+
+    app.router.add_get("/cardbuilder", cardbuilder_page)
+    app.router.add_get("/api/cardbuilder", cardbuilder_state)
+    app.router.add_post("/api/cardbuilder", cardbuilder_action)
 
     for path, handler in (("/me", me_page), ("/dashboard", staff_page), ("/staff", staff_public), ("/teams", teams_page),
                           ("/team/{team_id}", team_page), ("/stats", stats_page), ("/shop", shop), ("/social", social),

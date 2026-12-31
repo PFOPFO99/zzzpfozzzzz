@@ -7628,6 +7628,14 @@ def setup_fight_card_tables():
     if "weight" not in [column[1] for column in cursor.fetchall()]:
         cursor.execute("ALTER TABLE fight_card_bouts ADD COLUMN weight TEXT")
 
+    # Fights per section (Main Event first). Empty on cards saved before sections existed.
+    cursor.execute("PRAGMA table_info(fight_cards)")
+    have = [column[1] for column in cursor.fetchall()]
+
+    for column in ("main_card", "prelims", "early_prelims"):
+        if column not in have:
+            cursor.execute(f"ALTER TABLE fight_cards ADD COLUMN {column} INTEGER")
+
     db.commit()
     db.close()
 
@@ -7636,19 +7644,35 @@ def save_fight_card(
     guild_id: int,
     event: str,
     created_by: int,
-    bouts: list
+    bouts: list,
+    sizes: list = None,
+    card_id: int = None
 ):
-    """bouts: [(fighter_a, fighter_b, weight or None)]"""
+    """
+    bouts: [(fighter_a, fighter_b, weight or None)]
+    sizes: [main card, prelims, early prelims] when the bouts are Main Event first
+    card_id: change this saved card instead of adding a new one
+    """
 
     db = get_db()
     cursor = db.cursor()
+    main_card, prelims, early = sizes or (None, None, None)
 
-    cursor.execute("""
-        INSERT INTO fight_cards (guild_id, event, created_by, created_at)
-        VALUES (?, ?, ?, ?)
-    """, (guild_id, event, created_by, now_utc()))
+    if card_id:
+        cursor.execute("UPDATE fight_cards SET event = ?, main_card = ?, prelims = ?, early_prelims = ? WHERE id = ? AND guild_id = ?",
+                       (event, main_card, prelims, early, card_id, guild_id))
+        if cursor.rowcount:
+            cursor.execute("DELETE FROM fight_card_bouts WHERE card_id = ?", (card_id,))
+        else:
+            card_id = None
 
-    card_id = cursor.lastrowid
+    if not card_id:
+        cursor.execute("""
+            INSERT INTO fight_cards (guild_id, event, created_by, created_at, main_card, prelims, early_prelims)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (guild_id, event, created_by, now_utc(), main_card, prelims, early))
+
+        card_id = cursor.lastrowid
 
     cursor.executemany("""
         INSERT INTO fight_card_bouts (card_id, position, fighter_a, fighter_b, weight)
@@ -7826,16 +7850,25 @@ def card_bout_line(
 def card_as_text(
     guild: discord.Guild,
     event: str,
-    bouts: list
+    bouts: list,
+    sizes: list = None
 ):
-    """Plain text, ready to copy and paste."""
+    """Plain text, ready to copy and paste. Section headings if there's more than one section."""
 
     lines = [event, ""]
+    headings = {}
 
-    lines += [
-        card_bout_line(guild, number, a, b, weight)
-        for number, (a, b, weight) in enumerate(bouts, start=1)
-    ]
+    if sizes and sum(1 for size in sizes if size) > 1:
+        start = 1
+        for name, size in zip(CARD_SECTION_NAMES.values(), sizes):
+            if size:
+                headings[start] = name
+            start += size
+
+    for number, (a, b, weight) in enumerate(bouts, start=1):
+        if number in headings:
+            lines += ([""] if number > 1 else []) + [headings[number].upper()]
+        lines.append(card_bout_line(guild, number, a, b, weight))
 
     return "\n".join(lines)
 
@@ -7890,6 +7923,17 @@ async def send_card_text_safely(
         print(f"Copy as text send failed: {error!r}")
 
 
+def saved_card_sizes(card):
+    """[main card, prelims, early prelims] or None for older cards."""
+
+    return [card["main_card"], card["prelims"] or 0, card["early_prelims"] or 0] if card["main_card"] else None
+
+
+def default_card_name(signup_type: str = None):
+    label = SIGNUP_LABELS[signup_type].title() if signup_type in SIGNUP_LABELS else "Card"
+    return f"PFO {label} {datetime.now(timezone.utc):%d/%m/%Y}"
+
+
 def saved_card_bouts(
     card_id: int
 ):
@@ -7938,7 +7982,7 @@ class CopyCardView(
 
         await send_card_text_safely(
             interaction,
-            lambda: card_as_text(interaction.guild, rows[0]["event"], saved_card_bouts(self.card_id))
+            lambda: card_as_text(interaction.guild, rows[0]["event"], saved_card_bouts(self.card_id), saved_card_sizes(rows[0]))
         )
 
 
@@ -7952,11 +7996,21 @@ def restore_copy_buttons():
 
 
 # ------------------------------------------------------------
-# Builder drafts: the panel is saved as you go, so it keeps
-# working after the bot restarts (kept for 3 days).
+# Builder drafts: the card being built, saved as you go. The
+# /createfights panel and the website's card builder (/cardbuilder)
+# work on the SAME draft, so you can start in one and carry on in
+# the other. It also keeps working after a restart (kept for 3 days).
+#
+# A card is a list of fight slots, Main Event first. "sizes" says how
+# many slots are on the Main Card, Prelims and Early Prelims. A slot
+# is [fighter_a, fighter_b, weight]; an empty side is None.
+# "rev" goes up on every change, so two people can't overwrite
+# each other without noticing.
 # ------------------------------------------------------------
 
 DRAFT_DAYS = 3
+CARD_MAX_FIGHTS = 30
+CARD_SIZE_KEYS = ("main", "prelims", "early")
 
 
 def setup_card_draft_tables():
@@ -7976,6 +8030,11 @@ def setup_card_draft_tables():
             updated_at INTEGER NOT NULL
         )
     """)
+    have = [row[1] for row in db.execute("PRAGMA table_info(card_drafts)").fetchall()]
+    for column, kind in (("sizes", "TEXT"), ("session_id", "INTEGER"), ("card_id", "INTEGER"), ("ui", "TEXT"),
+                         ("rev", "INTEGER NOT NULL DEFAULT 0")):
+        if column not in have:
+            db.execute(f"ALTER TABLE card_drafts ADD COLUMN {column} {kind}")
     db.commit()
     db.close()
 
@@ -7986,14 +8045,258 @@ def create_card_draft(
     event: str,
     signup_ids: list,
     signup_type: str,
-    shared: bool
+    shared: bool,
+    session_id: int = None,
+    bouts: list = None,
+    sizes: list = None,
+    card_id: int = None
 ):
 
+    bouts = [list(bout) for bout in (bouts or [])]
+
     return discipline_query("""
-        INSERT INTO card_drafts (guild_id, author_id, event, signup_ids, signup_type, shared, bouts, page, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, '[]', 0, ?)
-    """, (guild_id, author_id, event, json.dumps(signup_ids), signup_type, 1 if shared else 0, int(time.time())),
+        INSERT INTO card_drafts (guild_id, author_id, event, signup_ids, signup_type, shared, bouts, page, updated_at,
+                                 sizes, session_id, card_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+    """, (guild_id, author_id, event, json.dumps(signup_ids), signup_type, 1 if shared else 0, json.dumps(bouts), int(time.time()),
+          json.dumps(card_sizes(bouts, sizes)), session_id, card_id),
         write=True)
+
+
+def get_card_draft(draft_id: int):
+    rows = discipline_query("SELECT * FROM card_drafts WHERE id = ?", (draft_id,))
+    return rows[0] if rows else None
+
+
+def write_card_draft(draft_id: int, rev: int, **columns):
+    """Saves changes only if nobody else changed the draft since `rev`. Returns True if saved."""
+
+    names = [name for name in columns if name in ("event", "bouts", "sizes", "page", "ui")]
+    values = [json.dumps(columns[name]) if name in ("bouts", "sizes", "ui") else columns[name] for name in names]
+
+    db = get_db()
+    try:
+        cursor = db.execute(
+            "UPDATE card_drafts SET " + "".join(f"{name} = ?, " for name in names)
+            + "rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?",
+            (*values, int(time.time()), draft_id, rev)
+        )
+        db.commit()
+        return cursor.rowcount == 1
+    finally:
+        db.close()
+
+
+def card_sizes(bouts: list, sizes=None):
+    """[main, prelims, early] that always adds up to the number of slots."""
+
+    total = len(bouts)
+    prelims, early = (max(0, int(sizes[1])), max(0, int(sizes[2]))) if sizes else (0, 0)
+    early = min(early, total)
+    prelims = min(prelims, total - early)
+    return [total - prelims - early, prelims, early]
+
+
+def empty_bout():
+    return [None, None, None]
+
+
+def bout_ready(bout):
+    return bool(bout[0] and bout[1])
+
+
+def resize_card(bouts: list, sizes: list, wanted: list):
+    """
+    Changes how many slots each section has. Only EMPTY slots are ever
+    removed. Returns (bouts, sizes) or raises CardInputError.
+    """
+
+    if any(size < 0 for size in wanted) or sum(wanted) > CARD_MAX_FIGHTS:
+        raise CardInputError(f"A card can have up to {CARD_MAX_FIGHTS} fights.")
+
+    sizes = card_sizes(bouts, sizes)
+    result, start = [], 0
+
+    for key, size, want in zip(CARD_SIZE_KEYS, sizes, wanted):
+
+        part = [list(bout) for bout in bouts[start:start + size]]
+        start += size
+
+        for index in range(len(part) - 1, -1, -1):
+            if len(part) > want and not part[index][0] and not part[index][1]:
+                part.pop(index)
+
+        if len(part) > want:
+            raise CardInputError(f"{CARD_SECTION_NAMES[key]} already has {len(part)} fights on it. Move or clear one first.")
+
+        result += part + [empty_bout() for _ in range(want - len(part))]
+
+    return result, list(wanted)
+
+
+def add_bouts_to_card(bouts: list, sizes: list, new: list, grow: bool = True):
+    """Puts fights into empty slots from the top, then (if grow) on the end. Returns how many went on."""
+
+    added = 0
+
+    for bout in new:
+
+        slot = next((index for index, old in enumerate(bouts) if not old[0] and not old[1]), None)
+
+        if slot is not None:
+            bouts[slot] = list(bout)
+        elif grow and len(bouts) < CARD_MAX_FIGHTS:
+            bouts.append(list(bout))
+            last = max((index for index in range(3) if sizes[index]), default=0)
+            sizes[last] += 1
+        else:
+            break
+
+        added += 1
+
+    return added
+
+
+def finished_card(bouts: list, sizes: list):
+    """The card ready to save, without empty slots: (bouts, sizes). Raises CardInputError if it isn't ready."""
+
+    sizes = card_sizes(bouts, sizes)
+    result, kept, start = [], [], 0
+
+    for size in sizes:
+        part = bouts[start:start + size]
+        for offset, bout in enumerate(part, start=start + 1):
+            if bool(bout[0]) != bool(bout[1]):
+                raise CardInputError(f"Fight {offset} only has one fighter. Add an opponent or clear it.")
+        ready = [tuple(bout) for bout in part if bout_ready(bout)]
+        result += ready
+        kept.append(len(ready))
+        start += size
+
+    if not result:
+        raise CardInputError("Add at least one fight first.")
+    if not kept[0]:
+        raise CardInputError("The Main Card needs at least one fight (the Main Event).")
+
+    return result, kept
+
+
+def session_signup_ids(guild: discord.Guild, session_id: int):
+
+    ids = []
+
+    for row in get_signups(session_id):
+        member = guild.get_member(row["discord_user_id"])
+        if member and not member.bot and member.id not in ids:
+            ids.append(member.id)
+
+    return ids
+
+
+def draft_signup_ids(guild: discord.Guild, draft):
+    """Who's signed up right now (live), or the saved list if the draft isn't tied to a sign-up."""
+
+    if draft["session_id"]:
+        return session_signup_ids(guild, draft["session_id"])
+
+    return json.loads(draft["signup_ids"])
+
+
+def open_card_drafts(guild_id: int, user_id: int = None):
+    """Unfinished cards from the last few days, newest first (shared ones, plus this member's private ones)."""
+
+    return discipline_query(
+        "SELECT * FROM card_drafts WHERE guild_id = ? AND updated_at >= ? AND (shared = 1 OR author_id = ?) "
+        "ORDER BY updated_at DESC, id DESC",
+        (guild_id, int(time.time()) - DRAFT_DAYS * 86400, user_id or 0)
+    )
+
+
+def draft_for_session(guild_id: int, session, event: str = None):
+    """The shared draft to carry on with for this sign-up (or this event name), or None."""
+
+    for draft in open_card_drafts(guild_id):
+
+        if not draft["shared"]:
+            continue
+
+        if event:
+            if event_key(draft["event"]) == event_key(event):
+                return draft
+        elif draft["card_id"]:
+            continue
+        elif session and draft["session_id"] == session["id"]:
+            return draft
+        elif not session and not draft["session_id"]:
+            return draft
+
+    return None
+
+
+def publish_card_draft(guild: discord.Guild, draft, user_id: int):
+    """Saves a finished draft to the records and closes it. Returns (card id, number of fights)."""
+
+    bouts, sizes = finished_card(json.loads(draft["bouts"]), json.loads(draft["sizes"] or "null"))
+
+    # Claim the draft first, so pressing save twice can't save it twice.
+    db = get_db()
+    try:
+        cursor = db.execute("DELETE FROM card_drafts WHERE id = ? AND rev = ?", (draft["id"], draft["rev"]))
+        db.commit()
+        claimed = cursor.rowcount == 1
+    finally:
+        db.close()
+
+    if not claimed:
+        raise CardInputError("Someone just changed this card. Check it, then save again.")
+
+    try:
+        card_id = save_fight_card(guild.id, draft["event"], user_id, bouts, sizes, draft["card_id"])
+    except Exception:
+        # Never lose the work: put the draft back.
+        create_card_draft(guild.id, draft["author_id"], draft["event"], json.loads(draft["signup_ids"]), draft["signup_type"],
+                          bool(draft["shared"]), draft["session_id"], json.loads(draft["bouts"]), json.loads(draft["sizes"] or "null"),
+                          draft["card_id"])
+        raise
+
+    bot.add_view(CopyCardView(card_id))
+
+    return card_id, len(bouts)
+
+
+def card_fight_warnings(guild: discord.Guild, a: int, b: int, profiles: dict = None):
+    """Things staff should know before booking this fight (short lines)."""
+
+    profiles = profiles if profiles is not None else {}
+    lines = []
+
+    for user_id in (a, b):
+
+        if user_id not in profiles:
+            profiles[user_id] = matchmaking_profile(guild, user_id)
+
+        member = guild.get_member(user_id)
+        name = name_without_record(member.display_name) if member else f"User {user_id}"
+
+        if not member:
+            lines.append(f"{name} has left the server")
+            continue
+
+        if get_active_suspension(guild.id, user_id):
+            lines.append(f"{name} is suspended")
+
+        if user_id in away_now(guild.id):
+            lines.append(f"{name} is marked away")
+
+    pa, pb = profiles[a], profiles[b]
+
+    if pa["weight"] and pb["weight"] and pa["weight"] != pb["weight"]:
+        lines.append(f"Different divisions ({pa['weight']} / {pb['weight']})")
+
+    if pa["last_opp"] == b or pb["last_opp"] == a:
+        lines.append("Immediate rematch")
+
+    return lines
 
 
 # ------------------------------------------------------------
@@ -8001,14 +8304,55 @@ def create_card_draft(
 #
 # /createfights opens a builder loaded with the sign-up list. It's
 # posted in the channel so any staff member can work on it at the
-# same time (private: Yes keeps it to just you). Pick two names from the dropdown = one fight. A checklist
-# shows who still needs a fight. Each fight gets a weight class
-# (worked out from the rankings, changeable). "Copy as text" gives
-# the card as plain text. Saving keeps it in the records only.
+# same time (private: Yes keeps it to just you). Pick two names from
+# the dropdown = one fight. "Edit fights" changes, moves or clears any
+# fight. "Card setup" sets the event name and how many fights are on
+# the Main Card, Prelims and Early Prelims. The same card can be built
+# with drag and drop on the website (/cardbuilder, Moderator+).
+# Saving keeps it in the records.
 # ------------------------------------------------------------
 
 SELECT_PAGE_SIZE = 25  # Discord's limit per dropdown
 NO_WEIGHT = "none"
+
+
+class CardSetupModal(
+    discord.ui.Modal,
+    title="Card setup"
+):
+
+    def __init__(self, builder):
+        super().__init__(timeout=600)
+        self.builder = builder
+        self.event_box = discord.ui.TextInput(label="Event name", default=builder.event[:80], max_length=80)
+        self.add_item(self.event_box)
+        self.boxes = []
+        for name, size in zip(CARD_SECTION_NAMES.values(), builder.sizes):
+            box = discord.ui.TextInput(label=f"Fights on the {name}", default=str(size), max_length=2)
+            self.boxes.append(box)
+            self.add_item(box)
+
+    async def on_submit(self, interaction):
+
+        builder = self.builder
+
+        if not await builder.sync(interaction):
+            return
+
+        try:
+            wanted = [int(str(box.value).strip() or 0) for box in self.boxes]
+        except ValueError:
+            await builder.redraw(interaction, "❌ Fight numbers need to be whole numbers, e.g. 5.")
+            return
+
+        try:
+            builder.bouts, builder.sizes = resize_card(builder.bouts, builder.sizes, wanted)
+        except CardInputError as error:
+            await builder.redraw(interaction, f"❌ {error}")
+            return
+
+        builder.event = " ".join(str(self.event_box.value).split()) or builder.event
+        await builder.redraw(interaction, "🛠️ Card setup updated")
 
 
 class CardBuilderView(
@@ -8038,8 +8382,18 @@ class CardBuilderView(
         self.event = event
         self.signup_ids = signup_ids
         self.signup_type = signup_type
-        self.bouts = []      # [fighter_a, fighter_b, weight]
+        self.bouts = []      # [fighter_a, fighter_b, weight], Main Event first. None = empty.
+        self.sizes = [0, 0, 0]
         self.page = 0
+        self.rev = 0
+        self.editing = False
+        self.focus = None    # (a, b) of the fight being edited, or the newest one
+        self.warnings = {}
+
+        if draft_id:
+            draft = get_card_draft(draft_id)
+            if draft:
+                self.load(draft)
 
         self.rebuild()
 
@@ -8049,31 +8403,62 @@ class CardBuilderView(
         """Button ids unique to this panel, so it can be restored after a restart."""
         return f"pfo_cb_{self.draft_id}_{name}" if self.draft_id else None
 
-    def save_draft(self):
+    def load(self, draft):
+        """Takes on the saved draft (it may have been changed on the website or another panel)."""
+
+        ui = json.loads(draft["ui"] or "{}")
+        self.event = draft["event"]
+        self.signup_ids = draft_signup_ids(self.guild, draft)
+        self.bouts = [list(bout) for bout in json.loads(draft["bouts"])]
+        self.sizes = card_sizes(self.bouts, json.loads(draft["sizes"] or "null"))
+        self.page = draft["page"]
+        self.rev = draft["rev"]
+        self.editing = bool(ui.get("editing"))
+        self.focus = tuple(ui["focus"]) if ui.get("focus") else None
+
+    async def sync(self, interaction):
+        """Loads the newest version before every press. False if the card is finished."""
 
         if not self.draft_id:
-            return
+            return True
+
+        draft = get_card_draft(self.draft_id)
+
+        if draft:
+            self.load(draft)
+            return True
+
+        self.stop()
+        await interaction.response.edit_message(
+            content="✅ This card has already been saved or thrown away. Use `/viewcard` to see saved cards.",
+            embed=None,
+            view=None
+        )
+        return False
+
+    def save_draft(self):
+        """False if someone else changed the card at the same moment."""
+
+        if not self.draft_id:
+            return True
 
         try:
-            discipline_query(
-                "UPDATE card_drafts SET bouts = ?, page = ?, updated_at = ? WHERE id = ?",
-                (json.dumps(self.bouts), self.page, int(time.time()), self.draft_id),
-                write=True
+            saved = write_card_draft(
+                self.draft_id, self.rev, event=self.event, bouts=self.bouts, sizes=self.sizes, page=self.page,
+                ui={"editing": self.editing, "focus": self.focus}
             )
         except Exception as error:
             print(f"Could not save card draft: {error}")
+            return True
 
-    def delete_draft(self):
+        if saved:
+            self.rev += 1
 
-        if self.draft_id:
-            try:
-                discipline_query("DELETE FROM card_drafts WHERE id = ?", (self.draft_id,), write=True)
-            except Exception as error:
-                print(f"Could not delete card draft: {error}")
+        return saved
 
     @property
     def pairs(self):
-        return [(a, b) for a, b, _ in self.bouts]
+        return [(a, b) for a, b, _ in self.bouts if a and b]
 
     @pairs.setter
     def pairs(self, value):
@@ -8081,15 +8466,29 @@ class CardBuilderView(
             [a, b, auto_weight(self.guild.id, a, b)]
             for a, b in value
         ]
+        self.sizes = card_sizes(self.bouts)
 
     def paired_ids(self):
-        return {user_id for a, b, _ in self.bouts for user_id in (a, b)}
+        return {user_id for a, b, _ in self.bouts for user_id in (a, b) if user_id}
 
     def unpaired(self):
         paired = self.paired_ids()
         return [user_id for user_id in self.signup_ids if user_id not in paired]
 
+    def focused(self):
+        """Position of the fight being edited (or the newest / last one), or None."""
+
+        filled = [index for index, bout in enumerate(self.bouts) if bout_ready(bout)]
+
+        for index in filled:
+            if self.focus and set(self.focus) == set(self.bouts[index][:2]):
+                return index
+
+        return filled[-1] if filled else None
+
     def name(self, user_id):
+        if not user_id:
+            return "(empty)"
         member = self.guild.get_member(user_id)
         return name_without_record(member.display_name) if member else f"User {user_id}"
 
@@ -8099,35 +8498,58 @@ class CardBuilderView(
 
     # -------- display --------
 
+    def fight_warnings(self, a, b):
+
+        key = (a, b)
+
+        if key not in self.warnings:
+            try:
+                self.warnings[key] = card_fight_warnings(self.guild, a, b)
+            except Exception as error:
+                print(f"Could not check a fight: {error!r}")
+                self.warnings[key] = []
+
+        return self.warnings[key]
+
     def embed(self):
 
         lines = []
 
+        def side(user_id, weight):
+            return f"**{card_fighter_text(self.guild, user_id, weight)}**" if user_id else "*empty*"
+
         if self.bouts:
-            lines.append(f"**Fights ({len(self.bouts)})**")
-            for number, (a, b, weight) in enumerate(self.bouts, start=1):
-                lines.append(
-                    f"`{number:>2}` **{card_fighter_text(self.guild, a, weight)}**  vs  "
-                    f"**{card_fighter_text(self.guild, b, weight)}**"
-                    f"  ·  *{weight or 'no weight class'}*"
-                )
+            spots = bout_spots(len(self.bouts), *self.sizes)
+            section = None
+            for (a, b, weight), spot in zip(self.bouts, spots):
+                if spot["section"] != section:
+                    section = spot["section"]
+                    size = self.sizes[CARD_SIZE_KEYS.index(section)]
+                    lines.append(("" if len(lines) == 0 else "\n") + f"**{CARD_SECTION_NAMES[section].upper()} ({size})**")
+                if not a and not b:
+                    lines.append(f"`{spot['number']:>2}` *empty slot*")
+                    continue
+                tag = {"Main Event": "👑 ", "Co-Main Event": "⭐ "}.get(spot["slot"], "")
+                lines.append(f"`{spot['number']:>2}` {tag}{side(a, weight)}  vs  {side(b, weight)}  ·  *{weight or 'no weight class'}*")
+                if a and b:
+                    found = self.fight_warnings(a, b)
+                    if found:
+                        lines.append("-# ⚠️ " + " · ".join(found))
         else:
             lines.append("**No fights yet.** Pick two fighters from the first dropdown to make a fight.")
 
         lines.append("")
 
         if self.signup_ids:
-            paired = self.paired_ids()
-            left = len(self.unpaired())
-            lines.append(
-                f"**Sign-up checklist** ({len(self.signup_ids) - left}/{len(self.signup_ids)} matched"
-                + (f", **{left} left**" if left else ", all done ✅") + ")"
-            )
-            # Still needing a fight first, then the ones already matched.
-            lines += [f"⬜ {self.name(user_id)}" for user_id in self.signup_ids if user_id not in paired]
-            lines += [f"✅ ~~{self.name(user_id)}~~" for user_id in self.signup_ids if user_id in paired]
+            left = self.unpaired()
+            paired = [user_id for user_id in self.signup_ids if user_id not in left]
+            lines.append(f"**⬜ Not fighting ({len(left)})**" + ("" if left else " · all done ✅"))
+            lines += [self.name(user_id) for user_id in left]
+            if paired:
+                lines.append(f"**✅ Fighting ({len(paired)}/{len(self.signup_ids)} sign-ups)**")
+                lines.append("-# " + ", ".join(self.name(user_id) for user_id in paired))
         else:
-            lines.append("ℹ️ No sign-up list found, so use the second dropdown to pick anyone.")
+            lines.append("ℹ️ No sign-ups found, so use the second dropdown to pick anyone.")
 
         embed = discord.Embed(
             title=self.event,
@@ -8141,15 +8563,49 @@ class CardBuilderView(
         )
 
         embed.set_footer(
-            text="✅ has a fight  ⬜ still needs one • Weight classes come from the rankings",
+            text="Fight 1 is the Main Event • Saved as you go, here and on the website",
             icon_url=asset_url(LOGO_FILE)
         )
 
         return embed
 
+    def add_button(self, label, name, callback, row, emoji=None, style=discord.ButtonStyle.grey, disabled=False):
+        button = discord.ui.Button(label=label, emoji=emoji, style=style, disabled=disabled, row=row, custom_id=self.cid(name))
+        button.callback = callback
+        self.add_item(button)
+
+    def weight_menu(self, row):
+
+        index = self.focused()
+        current = self.bouts[index][2] if index is not None else None
+
+        menu = discord.ui.Select(
+            placeholder=(
+                f"Weight class for fight {index + 1}: {current or 'none'} (change)" if index is not None
+                else "Weight class (add a fight first)"
+            ),
+            options=[
+                discord.SelectOption(label=weight, value=weight, default=(weight == current))
+                for weight in DIVISION_NAMES
+            ] + [discord.SelectOption(label="No weight class", value=NO_WEIGHT, default=index is not None and current is None)],
+            disabled=index is None,
+            row=row,
+            custom_id=self.cid("weight")
+        )
+        menu.callback = self.pick_weight
+        self.add_item(menu)
+
     def rebuild(self):
 
         self.clear_items()
+
+        filled = [index for index, bout in enumerate(self.bouts) if bout_ready(bout)]
+
+        if self.editing and filled:
+            self.rebuild_editing(filled)
+            return
+
+        self.editing = False
 
         left = self.unpaired()
         pages = max(1, (len(left) + SELECT_PAGE_SIZE - 1) // SELECT_PAGE_SIZE)
@@ -8157,34 +8613,25 @@ class CardBuilderView(
         page_ids = left[self.page * SELECT_PAGE_SIZE:(self.page + 1) * SELECT_PAGE_SIZE]
 
         # Row 0: the sign-up list (only people still needing a fight)
-        if len(page_ids) >= 2:
-            signup_select = discord.ui.Select(
-                placeholder=(
-                    "Pick 2 signed-up fighters to make a fight"
-                    + (f" (page {self.page + 1}/{pages})" if pages > 1 else "")
-                ),
-                min_values=2,
-                max_values=2,
-                options=[
-                    discord.SelectOption(label=self.label(user_id), value=str(user_id))
-                    for user_id in page_ids
-                ],
-                row=0,
-                custom_id=self.cid("signups")
-            )
-            signup_select.callback = self.pick_from_signups
-            self.add_item(signup_select)
-        else:
-            self.add_item(discord.ui.Select(
-                placeholder=(
-                    "Everyone on the list has a fight" if self.signup_ids and not left
-                    else "Not enough unmatched sign-ups on this page"
-                ),
-                options=[discord.SelectOption(label="-", value="0")],
-                disabled=True,
-                row=0,
-                custom_id=self.cid("signups_off")
-            ))
+        enough = len(page_ids) >= 2
+        signup_select = discord.ui.Select(
+            placeholder=(
+                "Pick 2 signed-up fighters to make a fight" + (f" (page {self.page + 1}/{pages})" if pages > 1 else "") if enough
+                else "Everyone on the list has a fight" if self.signup_ids and not left
+                else "Not enough unmatched sign-ups on this page"
+            ),
+            min_values=2 if enough else 1,
+            max_values=2 if enough else 1,
+            options=[
+                discord.SelectOption(label=self.label(user_id), value=str(user_id))
+                for user_id in page_ids
+            ] if enough else [discord.SelectOption(label="-", value="0")],
+            disabled=not enough,
+            row=0,
+            custom_id=self.cid("signups")
+        )
+        signup_select.callback = self.pick_from_signups
+        self.add_item(signup_select)
 
         # Row 1: anyone in the server (people who didn't sign up)
         anyone = discord.ui.UserSelect(
@@ -8198,91 +8645,98 @@ class CardBuilderView(
         self.add_item(anyone)
 
         # Row 2: weight class for the newest fight
-        if self.bouts:
-            number = len(self.bouts)
-            current = self.bouts[-1][2]
-            weight_select = discord.ui.Select(
-                placeholder=f"Weight class for fight {number}: {current or 'none'} (change)",
-                options=[
-                    discord.SelectOption(label=weight, value=weight, default=(weight == current))
-                    for weight in DIVISION_NAMES
-                ] + [discord.SelectOption(label="No weight class", value=NO_WEIGHT, default=current is None)],
-                row=2,
-                custom_id=self.cid("weight")
-            )
-            weight_select.callback = self.pick_weight
-            self.add_item(weight_select)
-        else:
-            self.add_item(discord.ui.Select(
-                placeholder="Weight class (add a fight first)",
-                options=[discord.SelectOption(label="-", value="0")],
-                disabled=True,
-                row=2,
-                custom_id=self.cid("weight_off")
-            ))
+        self.weight_menu(2)
 
-        # Row 3: paging, undo, copy
-        previous = discord.ui.Button(label="◀ Page", style=discord.ButtonStyle.grey,
-                                     disabled=self.page == 0, row=3, custom_id=self.cid("prev"))
-        previous.callback = self.previous_page
-        following = discord.ui.Button(label="Page ▶", style=discord.ButtonStyle.grey,
-                                      disabled=self.page >= pages - 1, row=3, custom_id=self.cid("next"))
-        following.callback = self.next_page
-        undo = discord.ui.Button(label="Undo last fight", emoji="↩️", style=discord.ButtonStyle.grey,
-                                 disabled=not self.bouts, row=3, custom_id=self.cid("undo"))
-        undo.callback = self.undo
-        copy = discord.ui.Button(label="Copy as text", emoji="📋", style=discord.ButtonStyle.blurple,
-                                 disabled=not self.bouts, row=3, custom_id=self.cid("copy"))
-        copy.callback = self.copy
-        for item in (previous, following, undo, copy):
-            self.add_item(item)
+        # Row 3: paging, undo, auto-match, copy
+        self.add_button("◀ Page", "prev", self.previous_page, 3, disabled=self.page == 0)
+        self.add_button("Page ▶", "next", self.next_page, 3, disabled=self.page >= pages - 1)
+        self.add_button("Undo last fight", "undo", self.undo, 3, "↩️", disabled=not filled)
+        self.add_button("Match the rest", "auto", self.auto_match, 3, "🧩", disabled=len(left) < 2)
+        self.add_button("Copy as text", "copy", self.copy, 3, "📋", discord.ButtonStyle.blurple, disabled=not filled)
 
-        # Row 4: finish
-        save = discord.ui.Button(label="Save card", emoji="💾", style=discord.ButtonStyle.green,
-                                 disabled=not self.bouts, row=4, custom_id=self.cid("save"))
-        save.callback = self.save
-        cancel = discord.ui.Button(label="Close", style=discord.ButtonStyle.grey, row=4,
-                                   custom_id=self.cid("close"))
-        cancel.callback = self.cancel
-        self.add_item(save)
-        self.add_item(cancel)
+        # Row 4: edit, setup, finish
+        self.add_button("Edit fights", "edit", self.start_editing, 4, "✏️", disabled=not filled)
+        self.add_button("Card setup", "setup", self.setup_card, 4, "🛠️")
+        self.add_button("Save card", "save", self.save, 4, "💾", discord.ButtonStyle.green, disabled=not filled)
+        self.add_button("Close", "close", self.cancel, 4)
+
+        if self.draft_id and self.shared and BOT_SITE_URL:
+            self.add_item(discord.ui.Button(label="Drag & drop (Mod+)", emoji="🌐", row=4,
+                                            url=f"{BOT_SITE_URL}/cardbuilder?draft={self.draft_id}"))
+
+    def rebuild_editing(self, filled):
+
+        current = self.focused()
+        self.focus = tuple(self.bouts[current][:2])
+
+        start = max(0, min(filled.index(current) - 12, len(filled) - SELECT_PAGE_SIZE))
+        menu = discord.ui.Select(
+            placeholder="Which fight?",
+            options=[
+                discord.SelectOption(
+                    label=f"{index + 1}. {self.name(self.bouts[index][0])} vs {self.name(self.bouts[index][1])}"[:100],
+                    value=f"{self.bouts[index][0]}-{self.bouts[index][1]}",
+                    default=index == current
+                )
+                for index in filled[start:start + SELECT_PAGE_SIZE]
+            ],
+            row=0,
+            custom_id=self.cid("fight")
+        )
+        menu.callback = self.pick_fight
+        self.add_item(menu)
+
+        self.weight_menu(1)
+
+        self.add_button("Move up", "up", self.move_up, 2, "⬆️", disabled=current == 0)
+        self.add_button("Move down", "down", self.move_down, 2, "⬇️", disabled=current >= len(self.bouts) - 1)
+        self.add_button("Swap sides", "swap", self.swap, 2, "🔁")
+        self.add_button("Clear fight", "remove", self.remove, 2, "🗑️", discord.ButtonStyle.red)
+        self.add_button("Done editing", "done", self.stop_editing, 3, "✅", discord.ButtonStyle.green)
+        self.add_button("Card setup", "setup", self.setup_card, 3, "🛠️")
 
     async def redraw(self, interaction, note: str = None):
+
         self.rebuild()
-        self.save_draft()
+
+        if not self.save_draft():
+            draft = get_card_draft(self.draft_id)
+            if draft:
+                self.load(draft)
+                self.rebuild()
+            note = "⚠️ Someone else changed the card at the same moment, so that wasn't saved. This is the newest version."
 
         # With several staff on the same panel, say who did what.
-        if note and self.shared:
+        elif note and self.shared:
             note = f"{note}  ·  *{name_without_record(interaction.user.display_name)}*"
 
-        await interaction.response.edit_message(
-            content=note,
-            embed=self.embed(),
-            view=self
-        )
+        change = {"content": note, "embed": self.embed(), "view": self}
+
+        if interaction.response.is_done():
+            await interaction.edit_original_response(**change)
+        else:
+            await interaction.response.edit_message(**change)
 
     # -------- actions --------
 
     async def interaction_check(self, interaction):
 
         if self.shared:
-            if is_staff(interaction):
-                return True
+            if not is_staff(interaction):
+                await interaction.response.send_message(
+                    f"❌ {STAFF_ONLY_TEXT} can edit the fight card.",
+                    ephemeral=True
+                )
+                return False
 
-            await interaction.response.send_message(
-                f"❌ {STAFF_ONLY_TEXT} can edit the fight card.",
-                ephemeral=True
-            )
-            return False
-
-        if interaction.user.id != self.author_id:
+        elif interaction.user.id != self.author_id:
             await interaction.response.send_message(
                 "❌ Only the person who opened this builder can use it.",
                 ephemeral=True
             )
             return False
 
-        return True
+        return await self.sync(interaction)
 
     async def add_pair(self, interaction, a: int, b: int):
 
@@ -8294,11 +8748,16 @@ class CardBuilderView(
         already = [user_id for user_id in (a, b) if user_id in paired]
 
         if already:
-            await self.redraw(interaction, f"❌ **{self.name(already[0])}** already has a fight. Undo it first to change it.")
+            await self.redraw(interaction, f"❌ **{self.name(already[0])}** already has a fight. Clear it first in **Edit fights**.")
             return
 
         weight = auto_weight(self.guild.id, a, b)
-        self.bouts.append([a, b, weight])
+
+        if not add_bouts_to_card(self.bouts, self.sizes, [[a, b, weight]]):
+            await self.redraw(interaction, f"❌ The card is full ({CARD_MAX_FIGHTS} fights).")
+            return
+
+        self.focus = (a, b)
 
         await self.redraw(
             interaction,
@@ -8310,6 +8769,8 @@ class CardBuilderView(
         values = [int(value) for value in interaction.data.get("values", [])]
         if len(values) == 2:
             await self.add_pair(interaction, values[0], values[1])
+        else:
+            await self.redraw(interaction)
 
     async def pick_anyone(self, interaction):
         values = [int(value) for value in interaction.data.get("values", [])]
@@ -8323,9 +8784,13 @@ class CardBuilderView(
 
     async def pick_weight(self, interaction):
         values = interaction.data.get("values", [])
-        if values and self.bouts:
-            self.bouts[-1][2] = None if values[0] == NO_WEIGHT else values[0]
-            await self.redraw(interaction, f"⚖️ Fight {len(self.bouts)} is now **{self.bouts[-1][2] or 'no weight class'}**")
+        index = self.focused()
+        if values and index is not None:
+            weight = None if values[0] == NO_WEIGHT else values[0]
+            self.bouts[index][2] = weight
+            await self.redraw(interaction, f"⚖️ Fight {index + 1} is now **{weight or 'no weight class'}**")
+        else:
+            await self.redraw(interaction)
 
     async def previous_page(self, interaction):
         self.page = max(0, self.page - 1)
@@ -8336,42 +8801,127 @@ class CardBuilderView(
         await self.redraw(interaction)
 
     async def undo(self, interaction):
-        if self.bouts:
-            a, b, _ = self.bouts.pop()
-            await self.redraw(interaction, f"↩️ Removed **{self.name(a)}** vs **{self.name(b)}**")
-        else:
+        await self.remove(interaction, "↩️ Removed")
+
+    async def remove(self, interaction, word="🗑️ Cleared"):
+        index = self.focused()
+        if index is None:
             await self.redraw(interaction)
+            return
+        a, b, _ = self.bouts[index]
+        self.bouts[index] = empty_bout()
+        self.focus = None
+        await self.redraw(interaction, f"{word} **{self.name(a)}** vs **{self.name(b)}**")
+
+    async def auto_match(self, interaction):
+
+        await interaction.response.defer()
+
+        blocked = set(away_now(self.guild.id)) | {row["user_id"] for row in all_active_suspensions(self.guild.id)}
+        ids = [user_id for user_id in self.unpaired() if user_id not in blocked]
+        suggested, _ = await asyncio.to_thread(suggest_fights, self.guild, ids)
+
+        # Someone may have changed the card while that was working it out.
+        if self.draft_id:
+            draft = get_card_draft(self.draft_id)
+            if not draft:
+                return
+            self.load(draft)
+
+        paired = self.paired_ids()
+        new = [[a, b, weight or auto_weight(self.guild.id, a, b)]
+               for weight, pairs in suggested.items() for a, b, _ in pairs if a not in paired and b not in paired]
+        added = add_bouts_to_card(self.bouts, self.sizes, new)
+
+        await self.redraw(interaction, f"🧩 Added {added} suggested fight{'s' if added != 1 else ''}. Change anything in **Edit fights**."
+                          if added else "ℹ️ Nobody left to match up fairly.")
+
+    async def start_editing(self, interaction):
+        self.editing = True
+        await self.redraw(interaction)
+
+    async def stop_editing(self, interaction):
+        self.editing = False
+        await self.redraw(interaction)
+
+    async def pick_fight(self, interaction):
+        values = interaction.data.get("values", [])
+        if values and "-" in values[0]:
+            self.focus = tuple(int(value) for value in values[0].split("-"))
+        await self.redraw(interaction)
+
+    async def move(self, interaction, step):
+        index = self.focused()
+        if index is not None and 0 <= index + step < len(self.bouts):
+            self.bouts[index], self.bouts[index + step] = self.bouts[index + step], self.bouts[index]
+        await self.redraw(interaction)
+
+    async def move_up(self, interaction):
+        await self.move(interaction, -1)
+
+    async def move_down(self, interaction):
+        await self.move(interaction, 1)
+
+    async def swap(self, interaction):
+        index = self.focused()
+        if index is not None:
+            a, b, weight = self.bouts[index]
+            self.bouts[index] = [b, a, weight]
+        await self.redraw(interaction)
+
+    async def setup_card(self, interaction):
+        await interaction.response.send_modal(CardSetupModal(self))
 
     async def copy(self, interaction):
+        ready = [(index, tuple(bout)) for index, bout in enumerate(self.bouts) if bout_ready(bout)]
+        sizes, start = [], 0
+        for size in self.sizes:
+            sizes.append(sum(1 for index, _ in ready if start <= index < start + size))
+            start += size
         await send_card_text_safely(
             interaction,
-            lambda: card_as_text(self.guild, self.event, [tuple(bout) for bout in self.bouts])
+            lambda: card_as_text(self.guild, self.event, [bout for _, bout in ready], sizes)
         )
 
     async def cancel(self, interaction):
+
         self.stop()
-        self.delete_draft()
+
+        # Never throw away work by accident: a card with fighters on it stays a draft.
+        if self.draft_id and self.paired_ids():
+            text = "The card is kept as a draft for 3 days. Carry on with `/createfights` or on the website."
+        else:
+            if self.draft_id:
+                discipline_query("DELETE FROM card_drafts WHERE id = ?", (self.draft_id,), write=True)
+            text = "Nothing was saved."
+
         await interaction.response.edit_message(
-            content=f"Closed by {interaction.user.display_name}. Nothing was saved.",
+            content=f"Closed by {interaction.user.display_name}. {text}",
             embed=None,
             view=None
         )
 
     async def save(self, interaction):
 
-        self.stop()
-        self.delete_draft()
+        try:
+            if self.draft_id:
+                draft = get_card_draft(self.draft_id)
+                if not draft:
+                    await self.sync(interaction)
+                    return
+                card_id, count = publish_card_draft(self.guild, draft, interaction.user.id)
+            else:
+                bouts, sizes = finished_card(self.bouts, self.sizes)
+                card_id, count = save_fight_card(self.guild.id, self.event, interaction.user.id, bouts, sizes), len(bouts)
+        except CardInputError as error:
+            await self.redraw(interaction, f"❌ {error}")
+            return
 
-        card_id = save_fight_card(
-            self.guild.id,
-            self.event,
-            interaction.user.id,
-            [tuple(bout) for bout in self.bouts]
-        )
+        self.stop()
 
         await interaction.response.edit_message(
             content=(
-                f"💾 **Saved {self.event}** ({len(self.bouts)} fights) to the records. "
+                f"💾 **Saved {self.event}** ({count} fight{'s' if count != 1 else ''}) to the records. "
                 "See it again any time with `/viewcard`."
             ),
             embed=self.embed(),
@@ -8381,13 +8931,14 @@ class CardBuilderView(
 
 @bot.tree.command(
     name="createfights",
-    description="Build a fight card from the sign-up list by picking pairs (records only)."
+    description="Build a fight card from the sign-up list, or carry on with one started here or on the website."
 )
 @app_commands.describe(
     sign_ups="Which sign-up list to build from (default: the most recent one)",
     event="Event name for the records, e.g. PFO Fight Night 16",
-    fighters="Optional shortcut: @mention in fight order instead of using the dropdowns",
-    private="Yes = only you can see and edit it. Default: posted so all staff can edit together"
+    fighters="Optional shortcut: @mention Main Event first instead of using the dropdowns",
+    private="Yes = only you can see and edit it. Default: posted so all staff can edit together",
+    start_new="Yes = start a blank card even if there's an unfinished one"
 )
 @app_commands.choices(
     sign_ups=[
@@ -8397,6 +8948,10 @@ class CardBuilderView(
     private=[
         app_commands.Choice(name="Yes", value="yes"),
         app_commands.Choice(name="No", value="no"),
+    ],
+    start_new=[
+        app_commands.Choice(name="Yes", value="yes"),
+        app_commands.Choice(name="No", value="no"),
     ]
 )
 async def createfights(
@@ -8404,7 +8959,8 @@ async def createfights(
     sign_ups: app_commands.Choice[str] = None,
     event: str = None,
     fighters: str = None,
-    private: app_commands.Choice[str] = None
+    private: app_commands.Choice[str] = None,
+    start_new: app_commands.Choice[str] = None
 ):
 
     if not is_staff(interaction):
@@ -8416,33 +8972,66 @@ async def createfights(
 
         return
 
+    # Shortcut: typed @mentions fill the fights straight away.
+    pairs = parse_fight_pairs(fighters) if fighters and MENTION_PATTERN.search(fighters) else []
+
+    if pairs:
+
+        problem = None
+        typed = [user_id for pair in pairs for user_id in pair if user_id]
+
+        if pairs[-1][1] is None:
+            problem = f"That's an odd number of fighters: <@{pairs[-1][0]}> has no opponent."
+        elif len(set(typed)) != len(typed):
+            twice = next(user_id for user_id in typed if typed.count(user_id) > 1)
+            problem = f"<@{twice}> is in there twice."
+        elif len(pairs) > CARD_MAX_FIGHTS:
+            problem = f"That's {len(pairs)} fights. A card can have up to {CARD_MAX_FIGHTS}."
+
+        if problem:
+            await interaction.response.send_message(f"❌ {problem}", ephemeral=True)
+            return
+
     session = get_latest_signup_session(
         interaction.guild.id,
         sign_ups.value if sign_ups else None
     )
 
     signup_type = session["signup_type"] if session else (sign_ups.value if sign_ups else None)
-
-    if event and event.strip():
-        event = event.strip()
-    elif signup_type:
-        event = f"PFO {SIGNUP_LABELS[signup_type].title()} {datetime.now(timezone.utc):%d/%m/%Y}"
-    else:
-        event = f"PFO Card {datetime.now(timezone.utc):%d/%m/%Y}"
-
-    signup_ids = []
-
-    if session:
-        for row in get_signups(session["id"]):
-            member = interaction.guild.get_member(row["discord_user_id"])
-            if member and not member.bot and member.id not in signup_ids:
-                signup_ids.append(member.id)
-
+    event = " ".join(event.split())[:80] if event else None
     shared = not private or private.value != "yes"
+
+    # An unfinished card for this sign-up: carry on with it.
+    draft = None
+
+    if shared and not pairs and not (start_new and start_new.value == "yes"):
+        draft = draft_for_session(interaction.guild.id, session, event)
+
+    if draft:
+
+        builder = CardBuilderView(
+            interaction.user.id, interaction.guild, draft["event"], [], draft["signup_type"], True, draft["id"]
+        )
+
+        await interaction.response.send_message(
+            content=(
+                f"▶️ Carrying on with **{draft['event']}** (last changed <t:{draft['updated_at']}:R>). "
+                "Changes here show on the website too, and the other way round.\n"
+                "-# Want a blank card instead? Use `start_new: Yes`."
+            ),
+            embed=builder.embed(),
+            view=builder
+        )
+        return
+
+    event = event or default_card_name(signup_type)
+    signup_ids = session_signup_ids(interaction.guild, session["id"]) if session else []
 
     try:
         draft_id = create_card_draft(
-            interaction.guild.id, interaction.user.id, event, signup_ids, signup_type, shared
+            interaction.guild.id, interaction.user.id, event, signup_ids, signup_type, shared,
+            session["id"] if session else None,
+            [[a, b, auto_weight(interaction.guild.id, a, b)] for a, b in pairs]
         )
     except Exception as error:
         print(f"Could not create card draft: {error}")
@@ -8458,21 +9047,11 @@ async def createfights(
         draft_id
     )
 
-    # Shortcut: typed @mentions fill the fights straight away.
-    if fighters and MENTION_PATTERN.search(fighters):
+    if pairs:
 
-        pairs = parse_fight_pairs(fighters)
-
-        if pairs[-1][1] is None:
-            await interaction.response.send_message(
-                f"❌ That's an odd number of fighters: <@{pairs[-1][0]}> has no opponent.",
-                ephemeral=True
-            )
-            return
-
-        builder.pairs = [(a, b) for a, b in pairs if a != b]
-        builder.rebuild()
-        builder.save_draft()
+        if not draft_id:
+            builder.pairs = pairs
+            builder.rebuild()
 
         await interaction.response.send_message(
             content="Check the pairings and weight classes, then press **Save card** or **Copy as text**.",
@@ -8486,7 +9065,7 @@ async def createfights(
         f"Loaded **{len(signup_ids)}** fighters from the "
         f"**{SIGNUP_INFO[signup_type]['title']}** list. "
         if session else ""
-    ) + "Pick two names to make a fight; repeat until the card is done."
+    ) + "Pick two names to make a fight, Main Event first; repeat until the card is done."
 
     if shared:
         intro += "\n👥 Any staff member can use this panel at the same time. Copy as text only shows to whoever presses it."
@@ -8540,8 +9119,12 @@ async def viewcard(
     ]
 
     lines = []
+    sizes = saved_card_sizes(card)
+    spots = bout_spots(len(bouts), *sizes) if sizes else []
 
     for number, (a, b, weight) in enumerate(bouts, start=1):
+        if spots and (number == 1 or spots[number - 1]["section"] != spots[number - 2]["section"]):
+            lines.append(("\n" if number > 1 else "") + f"**{CARD_SECTION_NAMES[spots[number - 1]['section']].upper()}**")
         lines.append(
             f"`{number:>2}` **{card_fighter_text(interaction.guild, a, weight)}**  vs  "
             f"**{card_fighter_text(interaction.guild, b, weight)}**"
@@ -24437,7 +25020,9 @@ class MatchmakingView(
         event = f"PFO {SIGNUP_LABELS[signup_type].title()} {datetime.now(timezone.utc):%d/%m/%Y}"
 
         try:
-            draft_id = create_card_draft(self.guild.id, interaction.user.id, event, self.signup_ids, signup_type, True)
+            session = get_latest_signup_session(self.guild.id, signup_type)
+            draft_id = create_card_draft(self.guild.id, interaction.user.id, event, self.signup_ids, signup_type, True,
+                                         session["id"] if session else None)
         except Exception as error:
             print(f"Could not create card draft: {error}")
             draft_id = None
@@ -29906,9 +30491,6 @@ def restore_card_drafts():
                 bool(draft["shared"]),
                 draft["id"]
             )
-            view.bouts = [list(bout) for bout in json.loads(draft["bouts"])]
-            view.page = draft["page"]
-            view.rebuild()
             bot.add_view(view)
             restored += 1
 
