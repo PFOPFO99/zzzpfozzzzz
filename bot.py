@@ -1174,6 +1174,9 @@ class SignupView(
             withdraw
         )
 
+        if BOT_SITE_URL:
+            self.add_item(site_button("See the card", "/live"))
+
     async def withdraw_button(
         self,
         interaction: discord.Interaction
@@ -4536,6 +4539,10 @@ async def create_profile_embed(
             except Exception as error:
                 print(f"Profile bounty failed: {error}")
 
+        chat_line = chat_level_line(guild.id, member.id) if member.id else None
+        if chat_line:
+            lines.append(chat_line)
+
         if warn_line:
             lines.append(warn_line)
 
@@ -4780,6 +4787,12 @@ def profile_design_data(guild, member, tab: str):
         "tags": [], "booster": False, "footer": f"{len(stats['fights'])} PFO fight{'s' if len(stats['fights']) != 1 else ''} logged",
     }
     if uid:
+        try:
+            level = chat_row(gid, uid)
+            if level and level["level"]:
+                data["footer"] += f" • Chat level {level['level']}"
+        except Exception:
+            pass
         key = get_archetype(gid, uid)
         if key:
             data["tags"].append(ARCHETYPES[key][2])
@@ -6108,7 +6121,7 @@ async def result(
         }
 
         fight_id = await save_and_post_result(
-            interaction.guild, interaction.user, fight, lambda embed: interaction.followup.send(embed=embed)
+            interaction.guild, interaction.user, fight, lambda embed: interaction.followup.send(embed=embed, **result_link(fight["event"]))
         )
 
     except Exception as error:
@@ -10383,6 +10396,9 @@ async def vote_closer():
         print(f"Sportsbook error: {error}")
         note_error("Scheduled: Sportsbook", error)
 
+    # Voice points, the website channel's post and the bot's status.
+    await extras_tick()
+
     # Sign-ups with a closing time.
     try:
         await close_due_signups()
@@ -10680,6 +10696,7 @@ LEADERBOARD_CHOICES = [
     app_commands.Choice(name="Fantasy: most points", value="fantasy"),
     app_commands.Choice(name="Fantasy: top scoring fighters", value="fantasyfighters"),
     app_commands.Choice(name="Fantasy: most picked fighters", value="fantasypicked"),
+    app_commands.Choice(name="Chat levels", value="chat"),
 ]
 
 LEADERBOARD_TITLES = {
@@ -10705,6 +10722,7 @@ LEADERBOARD_TITLES = {
     "fantasy": "🏆 Fantasy: Most Points",
     "fantasyfighters": "🏆 Fantasy: Top Scoring Fighters",
     "fantasypicked": "📋 Fantasy: Most Picked Fighters",
+    "chat": "💬 Chat Levels",
 }
 
 # Short names used on /profile for top 3 spots.
@@ -10718,6 +10736,7 @@ LEADERBOARD_SHORT = {
     "fantasy": "Fantasy points",
     "fantasyfighters": "Fantasy scoring fighter",
     "fantasypicked": "Most picked in fantasy",
+    "chat": "Chat level",
 }
 
 STATS_MIN_FIGHTS = 1       # fights with stats needed for the accuracy boards (1 = show straight away)
@@ -10980,6 +10999,8 @@ def leaderboard_rows(guild: discord.Guild, category: str, cache: dict = None):
         return awards_leaderboard(guild)
     if category in ("fantasy", "fantasyfighters", "fantasypicked"):
         return fantasy_leaderboard(guild, category)
+    if category == "chat":
+        return chat_leaderboard(guild)
     return fighter_leaderboard(guild, category, cache)
 
 
@@ -11111,6 +11132,7 @@ async def leaderboard(
         "fantasy": "Fantasy PFO players • /fantasy to make your team",
         "fantasyfighters": "Fantasy points scored by each fighter on DMed cards",
         "fantasypicked": "How many fantasy teams each fighter is in right now",
+        "chat": "Points from chatting and voice. Spam doesn't count",
     }
 
     embed.set_footer(
@@ -16684,7 +16706,8 @@ class RecapBuilderView(
 
         try:
             await interaction.channel.send(
-                embed=recap_embed(self.guild, self.event, self.fights, self.layout, self.title, self.notes)
+                embed=recap_embed(self.guild, self.event, self.fights, self.layout, self.title, self.notes),
+                **result_link(self.event)
             )
         except discord.Forbidden:
             await self.redraw(interaction, "❌ I can't post in this channel. Check my permissions here.")
@@ -17843,7 +17866,7 @@ async def refresh_sportsbook(market_id: int):
         channel = bot.get_channel(market["channel_id"]) or await bot.fetch_channel(market["channel_id"])
         message = await channel.fetch_message(market["message_id"])
         await message.edit(
-            embeds=sportsbook_embeds(market),
+            embeds=sportsbook_post(market),
             view=SportsbookView(market_id)
         )
     except Exception as error:
@@ -18003,6 +18026,7 @@ def settle_bets_for_fight(guild_id: int, fight):
         ):
             discipline_query("UPDATE bet_markets SET status = 'settled' WHERE id = ?", (bout["market_id"],), write=True)
 
+        sync_h2h(bout["market_id"], bout["position"])
         changed.append(bout["market_id"])
 
     return changed
@@ -18038,6 +18062,7 @@ def unsettle_bets_for_fight(guild_id: int, fight_id: int):
             new_status = "open" if time.time() < market["closes_at"] else "locked"
             discipline_query("UPDATE bet_markets SET status = ? WHERE id = ?", (new_status, market["id"]), write=True)
 
+        sync_h2h(bout["market_id"], bout["position"])
         changed.append(bout["market_id"])
 
     return changed
@@ -18476,8 +18501,50 @@ class SportsbookView(
             custom_id=f"pfo_book_{market_id}_mine"
         )
         mine.callback = self.my_bets
+        duel = discord.ui.Button(
+            label="Start a head-to-head", emoji="🤝", style=discord.ButtonStyle.grey,
+            custom_id=f"pfo_book_{market_id}_h2h", disabled=not market_is_open(market)
+        )
+        duel.callback = self.start_duel
         self.add_item(bet)
+        self.add_item(duel)
         self.add_item(mine)
+        if BOT_SITE_URL:
+            self.add_item(site_button("Bet on the website", "/sportsbook"))
+
+        # Open head-to-heads: pick one to take the other side.
+        options = []
+        if market_is_open(market):
+            guild = bot.get_guild(market["guild_id"])
+            bouts = {bout["position"]: bout for bout in market_bouts(market_id)}
+            for row in h2h_rows(market_id, "open")[:25]:
+                if row["position"] not in bouts:
+                    continue
+                _, theirs = h2h_sides(row, bouts[row["position"]])
+                options.append(discord.SelectOption(
+                    label=f"{theirs}: put in {coins_text(row['taker_stake'])} to win {coins_text(row['maker_stake'])}"[:100],
+                    description=(f"vs {h2h_name(guild, row['maker_id'])}" + (f", only for {h2h_name(guild, row['target_id'])}" if row["target_id"] else ""))[:100],
+                    value=str(row["id"])))
+        if options:
+            take = discord.ui.Select(placeholder="Take a head-to-head bet", options=options, custom_id=f"pfo_book_{market_id}_take", row=1)
+            take.callback = self.take_duel
+            self.add_item(take)
+
+    async def start_duel(self, interaction):
+
+        market = get_market(self.market_id)
+        if not market_is_open(market):
+            await interaction.response.send_message("🔒 Betting has closed.", ephemeral=True)
+            return
+        new = member_too_new(interaction.guild, interaction.user.id)
+        if new:
+            await interaction.response.send_message(new, ephemeral=True)
+            return
+        builder = H2HBuilderView(interaction.user.id, self.market_id)
+        await interaction.response.send_message(builder.text(), **({"view": builder} if builder.has_fights else {}), ephemeral=True)
+
+    async def take_duel(self, interaction):
+        await ask_take_h2h(interaction, int(interaction.data["values"][0]))
 
     async def place_bet(self, interaction):
 
@@ -18633,6 +18700,24 @@ class MyBetsView(
             menu = discord.ui.Select(placeholder=f"↩️ Refund a single bet (within {BET_REFUND_MINUTES} min)…", options=refunds[:25], row=2)
             menu.callback = self.refund
             self.add_item(menu)
+
+        open_duels = []
+        for row in discipline_query("SELECT * FROM h2h_bets WHERE guild_id = ? AND maker_id = ? AND status = 'open' ORDER BY id DESC LIMIT 25", (guild.id, user_id)):
+            bout = h2h_bout(row["market_id"], row["position"])
+            if bout:
+                open_duels.append(discord.SelectOption(label=f"{coins_text(row['maker_stake'])} on {h2h_sides(row, bout)[0]}"[:100], value=str(row["id"]),
+                                                       description="Nobody has taken it yet"))
+        if open_duels:
+            menu = discord.ui.Select(placeholder="Cancel a head-to-head nobody has taken", options=open_duels, row=3)
+            menu.callback = self.cancel_duel
+            self.add_item(menu)
+
+    async def cancel_duel(self, interaction):
+        bet_id = int(interaction.data["values"][0])
+        ok, message = cancel_h2h(self.guild.id, self.user_id, bet_id)
+        await interaction.response.edit_message(content=message, embed=my_bets_embed(self.guild, self.user_id), view=MyBetsView(self.guild, self.user_id))
+        if ok:
+            await refresh_h2h_post(bet_id)
 
     async def interaction_check(self, interaction):
         return interaction.user.id == self.user_id
@@ -18859,6 +18944,10 @@ def my_bets_embed(guild: discord.Guild, user_id: int):
 
     if settled_lines:
         lines += ["**Recent results**"] + settled_lines
+
+    duels = h2h_my_lines(guild, user_id)
+    if duels:
+        lines += ([""] if lines and lines[-1] else []) + ["**Head-to-heads**"] + duels
 
     if not lines:
         lines = ["No bets yet. Press **Place a bet** on a sportsbook post."]
@@ -19871,7 +19960,7 @@ async def openbets(
         )
 
     await interaction.response.send_message(
-        embeds=sportsbook_embeds(get_market(market_id)),
+        embeds=sportsbook_post(get_market(market_id)),
         view=SportsbookView(market_id)
     )
 
@@ -20369,6 +20458,7 @@ def cancel_bet_fight(guild_id: int, market_id: int, position: int):
     if not discipline_query("SELECT 1 FROM bet_fights WHERE market_id = ? AND result IS NULL", (market_id,)):
         discipline_query("UPDATE bet_markets SET status = 'settled' WHERE id = ?", (market_id,), write=True)
 
+    sync_h2h(market_id, position)
     _markets_to_refresh.add(market_id)
 
     return summary
@@ -20400,6 +20490,8 @@ def uncancel_bet_fight(guild_id: int, market_id: int, position: int):
         if new_odds:
             discipline_query("UPDATE bets SET odds = ? WHERE id = ?", (new_odds, bet["id"]), write=True)
         evaluate_bet(guild_id, bet["id"])
+
+    sync_h2h(market_id, position)
 
     market = get_market(market_id)
 
@@ -20657,6 +20749,8 @@ async def sportsbook_tick():
     ):
         discipline_query("UPDATE bet_markets SET status = 'locked' WHERE id = ?", (market["id"],), write=True)
         _markets_to_refresh.add(market["id"])
+
+    expire_h2h()
 
     for market_id in list(_markets_to_refresh):
         _markets_to_refresh.discard(market_id)
@@ -28248,7 +28342,7 @@ HELP_LEVEL_NAMES = {
 # level: [(section, [commands])]
 HELP_SECTIONS = {
     "everyone": [
-        ("For everyone", ["help", "archetype", "coins", "spin", "betstats", "packboard", "boosterperks", "tasks", "shop", "fantasy", "myawards", "halloffame"]),
+        ("For everyone", ["help", "archetype", "coins", "spin", "betstats", "packboard", "boosterperks", "tasks", "shop", "fantasy", "myawards", "halloffame", "suggest"]),
         ("Cards & replays", ["card", "collection", "trade", "vod"]),
     ],
     "fighter": [
@@ -28268,7 +28362,7 @@ HELP_SECTIONS = {
         ("Staff tools", ["rating", "fightername", "formername", "health", "staffreport", "away"]),
     ],
     "moderator": [
-        ("Moderator+", ["editstats", "transferfighter", "halloffame", "shopadmin", "shoppost", "lootdrop", "contract", "cardedit"]),
+        ("Moderator+", ["editstats", "transferfighter", "halloffame", "shopadmin", "shoppost", "lootdrop", "contract", "cardedit", "howpfoworks"]),
         ("Records & results", ["setrecord", "editrecord", "resetrecord", "removefight", "syncnicknames",
                                "importfights", "scanresults"]),
         ("Rankings & titles", ["rankingsp", "rankingsu", "rankingsr", "rankingsclearunknown", "rankingsupdate", "belt"]),
@@ -28332,7 +28426,7 @@ def help_unlisted_commands():
     """Commands that exist but aren't in HELP_SECTIONS (shown to staff as 'Other')."""
     listed = help_listed_commands()
     try:
-        names = [command.name for command in bot.tree.get_commands()]
+        names = [command.name for command in bot.tree.get_commands(type=discord.AppCommandType.chat_input)]
     except Exception:
         names = []
     return sorted(name for name in names if name not in listed)
@@ -30837,9 +30931,12 @@ async def setup_hook():
 
     setup_outreach_tables()
     setup_event_streak_tables()
+    setup_h2h_tables()
+    setup_chat_tables()
+    setup_idea_table()
 
     # Buttons first, so they work even if the sync below fails.
-    bot.add_dynamic_items(OutreachButton)
+    bot.add_dynamic_items(OutreachButton, LevelPackButton, LeftFighterButton)
     restore_signup_buttons()
     restore_checkin_buttons()
     restore_suggestion_buttons()
@@ -33206,7 +33303,7 @@ async def web_log_result(guild: discord.Guild, staff, pairs, since: str, details
 
         async def post(embed):
             try:
-                await channel.send(embed=embed)
+                await channel.send(embed=embed, **result_link(fight["event"]))
             except Exception as error:
                 print(f"Result post failed: {error}")
                 problems.append(f"It's logged, but it couldn't be posted in #{channel.name}.")
@@ -33487,6 +33584,9 @@ def setup_outreach_tables():
             PRIMARY KEY(batch_id, user_id)
         )
     """)
+    # Changes staff made to a list before approving it: people added, and people unticked.
+    db.execute("CREATE TABLE IF NOT EXISTS outreach_edits (session_id INTEGER NOT NULL, kind TEXT NOT NULL, user_id INTEGER NOT NULL, "
+               "added INTEGER NOT NULL DEFAULT 0, unticked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session_id, kind, user_id))")
     db.execute("CREATE TABLE IF NOT EXISTS outreach_off (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, at INTEGER NOT NULL, "
                "PRIMARY KEY(guild_id, user_id))")
     db.commit()
@@ -33508,7 +33608,9 @@ def last_call_from(session):
 
 
 def outreach_people(guild: discord.Guild, kind: str, session):
-    """Who would get this DM right now: [{"id", "missed", "last_fight", "last_signup", "last_dm", "opponent"}]."""
+    """Who would get this DM right now: [{"id", "missed", "last_fight", "last_signup", "last_dm", "opponent", "added", "ticked"}]."""
+
+    edits = {row["user_id"]: row for row in discipline_query("SELECT * FROM outreach_edits WHERE session_id = ? AND kind = ?", (session["id"], kind))}
 
     signed = set(session_signup_ids(guild, session["id"]))
     skip = signed | {row["user_id"] for row in discipline_query("SELECT user_id FROM outreach_off WHERE guild_id = ?", (guild.id,))}
@@ -33520,11 +33622,12 @@ def outreach_people(guild: discord.Guild, kind: str, session):
     last_dm = {row["user_id"]: row["at"] for row in discipline_query(
         "SELECT user_id, MAX(sent_at) AS at FROM outreach_dms JOIN outreach_batches ON outreach_batches.id = batch_id "
         "WHERE guild_id = ? AND kind = 'comeback' AND outreach_dms.status = 'sent' GROUP BY user_id", (guild.id,))}
+    blocked = set(skip)
     now = int(time.time())
     people = []
+    cache = {}
 
     if kind == "comeback":
-        cache = {}
         for member, missed, last_fight, last_signup in find_inactive_fighters(guild, minimum_missed=COMEBACK_MISSED):
             if member.id in skip or now - last_dm.get(member.id, 0) < COMEBACK_GAP_DAYS * 86400:
                 continue
@@ -33545,7 +33648,55 @@ def outreach_people(guild: discord.Guild, kind: str, session):
                            "last_dm": last_dm.get(member.id), "opponent": None})
         people.sort(key=lambda row: max(filter(None, (row["last_fight"], row["last_signup"]))), reverse=True)
 
+    # Anyone staff added by hand goes on top. They still can't be away, suspended, signed up, already messaged or opted out.
+    listed = {row["id"] for row in people}
+    extra = [user_id for user_id, row in edits.items() if row["added"] and user_id not in listed and user_id not in blocked and guild.get_member(user_id)]
+
+    if extra:
+        _, _, signups, fights = activity_data(guild.id)
+        missed = {row[0].id: row[1] for row in find_inactive_fighters(guild)}
+        added = []
+        for user_id in extra:
+            best = next(iter(suggest_opponents(guild, user_id, list(signed), 1, cache)), None) if kind == "comeback" else None
+            added.append({"id": user_id, "missed": missed.get(user_id, 0), "last_fight": fights.get(user_id),
+                          "last_signup": signups[user_id].date() if user_id in signups else None, "last_dm": last_dm.get(user_id),
+                          "opponent": best["id"] if best and best["same"] else None})
+        people = added + people
+
+    for row in people:
+        edit = edits.get(row["id"])
+        row["added"] = row["id"] not in listed
+        row["ticked"] = not (edit and edit["unticked"])
+
     return people
+
+
+def edit_outreach(guild: discord.Guild, kind: str, session, user_id: int, what: str):
+    """Staff change a list before approving it: "add", "remove" (someone they added), "tick" or "untick". Raises CardInputError."""
+
+    if discipline_query("SELECT 1 FROM outreach_batches WHERE session_id = ? AND kind = ? AND status IN ('sending', 'sent')", (session["id"], kind)):
+        raise CardInputError("These DMs have already been sent for this sign-up.")
+
+    if what == "add":
+        member = guild.get_member(user_id)
+        if not member or member.bot:
+            raise CardInputError("Pick a member of the server.")
+        name = name_without_record(member.display_name)
+        if is_signed_up(session["id"], user_id):
+            raise CardInputError(f"{name} is already signed up.")
+        if user_id in away_now(guild.id):
+            raise CardInputError(f"{name} is marked away. Mark them as back first.")
+        if get_active_suspension(guild.id, user_id):
+            raise CardInputError(f"{name} is suspended.")
+        if discipline_query("SELECT 1 FROM outreach_off WHERE guild_id = ? AND user_id = ?", (guild.id, user_id)):
+            raise CardInputError(f"{name} turned these DMs off, so they can't be added.")
+        if discipline_query("SELECT 1 FROM outreach_dms JOIN outreach_batches ON outreach_batches.id = batch_id "
+                            "WHERE session_id = ? AND user_id = ? AND outreach_dms.status != 'skipped'", (session["id"], user_id)):
+            raise CardInputError(f"{name} has already had a DM about this sign-up.")
+
+    change = {"add": "added = 1, unticked = 0", "remove": "added = 0, unticked = 0", "tick": "unticked = 0", "untick": "unticked = 1"}[what]
+    discipline_query("INSERT OR IGNORE INTO outreach_edits (session_id, kind, user_id) VALUES (?, ?, ?)", (session["id"], kind, user_id), write=True)
+    discipline_query(f"UPDATE outreach_edits SET {change} WHERE session_id = ? AND kind = ? AND user_id = ?", (session["id"], kind, user_id), write=True)
 
 
 def outreach_embed(guild: discord.Guild, kind: str, session, user_id: int, opponent_id: int = None):
@@ -37583,6 +37734,7 @@ def replace_in_betting(guild, old_id: int, opponent_id: int, new_id: int):
                 singles += 1
                 refunded += bet["stake"]
             evaluate_bet(guild.id, bet["id"])
+        void_h2h(market_id, position)
         side = "a" if bout["fighter_a"] == old_id else "b"
         new_name = fight_display_name(guild, new_id, "Fighter")
         a = new_id if side == "a" else bout["fighter_a"]
@@ -38102,6 +38254,1447 @@ async def announce_finished_contracts():
                     f"<@{contract['user_id']}> has fought all {contract['fights']} fights on their contract and is back on the base rate."]))
             except Exception:
                 pass
+
+
+# ============================================================
+# HEAD-TO-HEAD COIN BETS
+#
+# One member against another on a fight. The starter's coins are held
+# when they post it, the taker's when they take it, and whoever is
+# right gets both. Open ones sit under the sportsbook in the same post
+# (and on the website). Nobody took it by the time betting closes, a
+# draw, or the fight's off: everyone gets their coins back.
+#
+# status: open -> matched -> done
+#         open -> expired (nobody took it) or cancelled (starter did)
+# The fight's result is always read from bet_fights, so /editfight,
+# /removefight and un-cancelling a fight put the coins right again.
+# ============================================================
+
+H2H_MAX_STAKE = 500
+H2H_MAX_OPEN = 5          # open bets one person can have on a card
+H2H_SHOWN = 10            # how many the Discord post lists (the menu holds 25)
+
+
+def setup_h2h_tables():
+    db = get_db()
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS h2h_bets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            guild_id INTEGER NOT NULL,
+            market_id INTEGER NOT NULL,
+            position INTEGER NOT NULL,
+            maker_id INTEGER NOT NULL,
+            pick TEXT NOT NULL,
+            maker_stake INTEGER NOT NULL,
+            taker_stake INTEGER NOT NULL,
+            target_id INTEGER,
+            taker_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'open',
+            maker_paid INTEGER NOT NULL DEFAULT 0,
+            taker_paid INTEGER NOT NULL DEFAULT 0,
+            fixed INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            taken_at INTEGER
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS h2h_bets_market ON h2h_bets(market_id, position)")
+    db.commit()
+    db.close()
+
+
+def h2h_name(guild: discord.Guild, user_id: int):
+    member = guild.get_member(user_id) if guild else None
+    return name_without_record(member.display_name) if member else "Someone"
+
+
+def h2h_bout(market_id: int, position: int):
+    rows = discipline_query("SELECT * FROM bet_fights WHERE market_id = ? AND position = ?", (market_id, position))
+    return rows[0] if rows else None
+
+
+def h2h_sides(bet, bout):
+    """(the starter's fighter, the taker's fighter)"""
+    return (bout["name_a"], bout["name_b"]) if bet["pick"] == "a" else (bout["name_b"], bout["name_a"])
+
+
+def h2h_fair_stake(bout, pick: str, stake: int):
+    """What the other side puts in so the bet is fair at the odds right now."""
+    odds = live_odds(bout)
+    return max(1, round(stake * odds[pick] / odds["b" if pick == "a" else "a"]))
+
+
+def h2h_rows(market_id: int, *statuses):
+    marks = ",".join("?" * len(statuses))
+    return discipline_query(f"SELECT * FROM h2h_bets WHERE market_id = ? AND status IN ({marks}) ORDER BY id", (market_id, *statuses))
+
+
+def _h2h_pay(bet, maker: int, taker: int):
+    """Brings what each side has been paid to these totals (works both ways, so a changed result takes coins back)."""
+    for side, who, want in (("maker", bet["maker_id"], maker), ("taker", bet["taker_id"], taker)):
+        difference = want - bet[f"{side}_paid"]
+        if who and difference:
+            add_coins(bet["guild_id"], who, difference, f"h2h:{bet['id']}")
+    discipline_query("UPDATE h2h_bets SET maker_paid = ?, taker_paid = ? WHERE id = ?", (maker, taker, bet["id"]), write=True)
+
+
+def _h2h_close(bet, status: str):
+    """Ends a bet nobody took and gives the starter their coins back. False if it isn't open any more."""
+    db = get_db()
+    changed = db.execute("UPDATE h2h_bets SET status = ? WHERE id = ? AND status = 'open'", (status, bet["id"])).rowcount == 1
+    db.commit()
+    db.close()
+    if changed:
+        _h2h_pay(bet, bet["maker_stake"], 0)
+    return changed
+
+
+def sync_h2h(market_id: int, position: int):
+    """Pays (or takes back) every head-to-head on this fight to match its result."""
+    try:
+        bout = h2h_bout(market_id, position)
+        if not bout:
+            return
+        for bet in discipline_query("SELECT * FROM h2h_bets WHERE market_id = ? AND position = ? AND fixed = 0", (market_id, position)):
+            if bet["status"] == "open" and bout["result"]:
+                _h2h_close(bet, "expired")
+            elif bet["status"] in ("matched", "done"):
+                pot = bet["maker_stake"] + bet["taker_stake"]
+                if not bout["result"]:
+                    _h2h_pay(bet, 0, 0)
+                elif bout["result"] == "void":
+                    _h2h_pay(bet, bet["maker_stake"], bet["taker_stake"])
+                elif bout["result"] == bet["pick"]:
+                    _h2h_pay(bet, pot, 0)
+                else:
+                    _h2h_pay(bet, 0, pot)
+                discipline_query("UPDATE h2h_bets SET status = ? WHERE id = ?", ("done" if bout["result"] else "matched", bet["id"]), write=True)
+    except Exception as error:
+        note_error("Head-to-head bets", error)
+
+
+def void_h2h(market_id: int, position: int):
+    """A fighter was swapped, so bets on the old fight are over: everyone gets their coins back for good."""
+    for bet in discipline_query("SELECT * FROM h2h_bets WHERE market_id = ? AND position = ? AND fixed = 0", (market_id, position)):
+        if bet["status"] == "open":
+            _h2h_close(bet, "expired")
+        elif bet["status"] in ("matched", "done"):
+            _h2h_pay(bet, bet["maker_stake"], bet["taker_stake"])
+            discipline_query("UPDATE h2h_bets SET status = 'done', fixed = 1 WHERE id = ?", (bet["id"],), write=True)
+
+
+def expire_h2h():
+    """Betting has closed: bets nobody took are refunded."""
+    for bet in discipline_query("""
+        SELECT h2h_bets.* FROM h2h_bets JOIN bet_markets ON bet_markets.id = h2h_bets.market_id
+        WHERE h2h_bets.status = 'open' AND (bet_markets.status != 'open' OR bet_markets.closes_at <= ?)
+    """, (int(time.time()),)):
+        if _h2h_close(bet, "expired"):
+            _markets_to_refresh.add(bet["market_id"])
+
+
+def _h2h_blocked(guild, user_id: int, market, bout):
+    """Why this person can't bet on this fight, or None."""
+    if not market or market["guild_id"] != guild.id:
+        return "❌ That betting event doesn't exist."
+    if not market_is_open(market):
+        return "🔒 Betting has closed for this event."
+    if not bout or bout["result"]:
+        return "❌ That fight is already finished or cancelled."
+    if user_id in (bout["fighter_a"], bout["fighter_b"]):
+        return "❌ You can't bet on your own fight."
+    return member_too_new(guild, user_id)
+
+
+def start_h2h(guild, user_id: int, market_id: int, position: int, pick: str, stake: int, fair: bool, target_id: int = None):
+    """Posts a head-to-head and holds the coins. Returns (ok, message)."""
+    market, bout = get_market(market_id), h2h_bout(market_id, position)
+    problem = _h2h_blocked(guild, user_id, market, bout)
+    if problem:
+        return False, problem
+    if pick not in ("a", "b"):
+        return False, "❌ Pick who you think wins."
+    if not MIN_BET <= stake <= H2H_MAX_STAKE:
+        return False, f"❌ Your stake must be between {MIN_BET} and {H2H_MAX_STAKE} coins."
+    other = h2h_fair_stake(bout, pick, stake) if fair else stake
+    if other > H2H_MAX_STAKE:
+        most = int(H2H_MAX_STAKE * stake / other)
+        return False, (f"❌ At these odds the other person would have to put in {coins_text(other)}, and the most is {H2H_MAX_STAKE}. "
+                       f"Put in {max(MIN_BET, most)} or less.")
+    if target_id:
+        target = guild.get_member(target_id)
+        if target_id == user_id or not target or getattr(target, "bot", False):
+            return False, "❌ Pick another member."
+        if target_id in (bout["fighter_a"], bout["fighter_b"]):
+            return False, "❌ They're in that fight, so they can't bet on it."
+    if len(discipline_query("SELECT id FROM h2h_bets WHERE market_id = ? AND maker_id = ? AND status = 'open'", (market_id, user_id))) >= H2H_MAX_OPEN:
+        return False, f"❌ You already have {H2H_MAX_OPEN} open head-to-heads on this card. Cancel one first."
+    balance = get_wallet(guild.id, user_id)["balance"]
+    if balance < stake:
+        return False, f"❌ You only have {coins_text(balance)} coins."
+    bet_id = discipline_query(
+        "INSERT INTO h2h_bets (guild_id, market_id, position, maker_id, pick, maker_stake, taker_stake, target_id, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (guild.id, market_id, position, user_id, pick, stake, other, target_id, int(time.time())), write=True)
+    add_coins(guild.id, user_id, -stake, f"h2h:{bet_id}")
+    _markets_to_refresh.add(market_id)
+    mine, theirs = h2h_sides({"pick": pick}, bout)
+    who = h2h_name(guild, target_id) if target_id else "Anyone"
+    return True, (f"✅ Posted: {coins_text(stake)} on {mine}. {who} can take it by putting {coins_text(other)} on {theirs}. "
+                  "Your coins are held until then, and you can cancel it in My bets.")
+
+
+def take_h2h(guild, user_id: int, bet_id: int):
+    """Returns (ok, message)."""
+    rows = discipline_query("SELECT * FROM h2h_bets WHERE id = ? AND guild_id = ?", (bet_id, guild.id))
+    bet = rows[0] if rows else None
+    if not bet or bet["status"] != "open":
+        return False, "❌ That bet has gone. Someone took it, or it was cancelled."
+    bout = h2h_bout(bet["market_id"], bet["position"])
+    problem = _h2h_blocked(guild, user_id, get_market(bet["market_id"]), bout)
+    if problem:
+        return False, problem
+    if bet["maker_id"] == user_id:
+        return False, "❌ That's your own bet. You can cancel it in My bets."
+    if bet["target_id"] and bet["target_id"] != user_id:
+        return False, f"❌ That bet is only for {h2h_name(guild, bet['target_id'])}."
+    balance = get_wallet(guild.id, user_id)["balance"]
+    if balance < bet["taker_stake"]:
+        return False, f"❌ You need {coins_text(bet['taker_stake'])} coins for that and you have {coins_text(balance)}."
+    db = get_db()
+    won = db.execute("UPDATE h2h_bets SET status = 'matched', taker_id = ?, taken_at = ? WHERE id = ? AND status = 'open'",
+                     (user_id, int(time.time()), bet_id)).rowcount == 1
+    db.commit()
+    db.close()
+    if not won:
+        return False, "❌ Someone just beat you to it."
+    add_coins(guild.id, user_id, -bet["taker_stake"], f"h2h:{bet_id}")
+    _markets_to_refresh.add(bet["market_id"])
+    theirs, mine = h2h_sides(bet, bout)
+    return True, (f"✅ You're on {mine} against {h2h_name(guild, bet['maker_id'])}. You put in {coins_text(bet['taker_stake'])}, "
+                  f"and {coins_text(bet['maker_stake'] + bet['taker_stake'])} is yours if {mine} wins.")
+
+
+def cancel_h2h(guild_id: int, user_id: int, bet_id: int):
+    """Returns (ok, message)."""
+    rows = discipline_query("SELECT * FROM h2h_bets WHERE id = ? AND guild_id = ?", (bet_id, guild_id))
+    if not rows or rows[0]["maker_id"] != user_id:
+        return False, "❌ That isn't your bet."
+    if not _h2h_close(rows[0], "cancelled"):
+        return False, "❌ Someone has already taken that bet, so it can't be cancelled."
+    _markets_to_refresh.add(rows[0]["market_id"])
+    return True, f"↩️ Cancelled. You got your {coins_text(rows[0]['maker_stake'])} coins back."
+
+
+def h2h_result_line(guild, bet, bout):
+    """How a finished one ended, or None if there's nothing to say."""
+    maker, mine = h2h_name(guild, bet["maker_id"]), h2h_sides(bet, bout)
+    fight = f"{bout['name_a']} vs {bout['name_b']}"
+    if bet["status"] == "expired":
+        return f"**{maker}** got {coins_text(bet['maker_stake'])} back\n-# {fight}: nobody took the bet"
+    if bet["status"] != "done":
+        return None
+    taker = h2h_name(guild, bet["taker_id"])
+    if bet["maker_paid"] and bet["taker_paid"]:
+        why = "the fighters changed" if bet["fixed"] else "cancelled" if bout["method"] == "CANCELLED" else "draw or no contest"
+        return f"**{maker}** and **{taker}** got their coins back\n-# {fight}: {why}"
+    maker_won = bool(bet["maker_paid"])
+    winner, loser = (maker, taker) if maker_won else (taker, maker)
+    profit = bet["taker_stake"] if maker_won else bet["maker_stake"]
+    return f"**{winner}** beat **{loser}** and won {coins_text(profit)}\n-# {mine[0] if maker_won else mine[1]} beat {mine[1] if maker_won else mine[0]}"
+
+
+def h2h_embed(market, room: int = 3000):
+    """The head-to-head part of the sportsbook post, kept under `room` characters. None when there's nothing to show."""
+
+    guild = bot.get_guild(market["guild_id"])
+    bouts = {bout["position"]: bout for bout in market_bouts(market["id"])}
+    is_open = market_is_open(market)
+    everyone = h2h_rows(market["id"], "open", "matched", "done", "expired")
+    open_bets = [bet for bet in everyone if bet["status"] == "open" and bet["position"] in bouts] if is_open else []
+    matched = [bet for bet in everyone if bet["status"] == "matched" and bet["position"] in bouts]
+    finished = [] if is_open else [line for bet in everyone if bet["position"] in bouts
+                                   for line in [h2h_result_line(guild, bet, bouts[bet["position"]])] if line]
+
+    if not is_open and not matched and not finished:
+        return None
+
+    blocks = []
+    for bet in open_bets:
+        mine, theirs = h2h_sides(bet, bouts[bet["position"]])
+        only = f" Only for {h2h_name(guild, bet['target_id'])}." if bet["target_id"] else ""
+        blocks.append(f"**{h2h_name(guild, bet['maker_id'])}** put {coins_text(bet['maker_stake'])} on **{mine}**\n"
+                      f"-# Back {theirs}: put in {coins_text(bet['taker_stake'])} to win {coins_text(bet['maker_stake'])}.{only}")
+    if matched:
+        lines = []
+        for bet in matched:
+            mine, theirs = h2h_sides(bet, bouts[bet["position"]])
+            lines.append(f"{h2h_name(guild, bet['maker_id'])} ({mine}) vs {h2h_name(guild, bet['taker_id'])} ({theirs}), "
+                         f"{coins_text(bet['maker_stake'] + bet['taker_stake'])} in the pot")
+        blocks.append("**Matched**\n" + "\n".join(lines[:H2H_SHOWN]) + (f"\n-# and {len(lines) - H2H_SHOWN} more" if len(lines) > H2H_SHOWN else ""))
+
+    if is_open:
+        head = (f"{len(open_bets)} open. Pick one below to take the other side." if open_bets else
+                "No open bets yet. Press **Start a head-to-head** to put your coins up against another member.")
+    else:
+        head = "Waiting for results." if matched and not finished else ""
+        blocks += finished
+
+    text, left_out = head, 0
+    for index, block in enumerate(blocks):
+        limit = H2H_SHOWN + 1
+        if index >= limit or len(text) + len(block) + 60 > min(room, 3900):
+            left_out = len(blocks) - index
+            break
+        text += ("\n\n" if text else "") + block
+    if left_out:
+        text += f"\n\n-# and {left_out} more on the website"
+
+    return discord.Embed(title="Head-to-head bets" if is_open or not finished else "Head-to-head results", description=text, color=PFO_GOLD)
+
+
+def sportsbook_post(market):
+    """Everything in the sportsbook post: the odds, then the head-to-heads. Discord allows 6,000 characters and 10 embeds."""
+
+    embeds = sportsbook_embeds(market)
+
+    if sum(len(embed) for embed in embeds) > 5900:
+        # A very big card: leave out the form lines so it fits.
+        for embed in embeds:
+            for index, field in enumerate(list(embed.fields)):
+                value = "\n".join(line for line in field.value.split("\n") if not line.startswith("-# Form"))
+                embed.set_field_at(index, name=field.name, value=value, inline=False)
+
+    room = 5900 - sum(len(embed) for embed in embeds)
+    if room > 250 and len(embeds) < 10:
+        try:
+            extra = h2h_embed(market, room - 40)
+            if extra:
+                embeds.append(extra)
+        except Exception as error:
+            note_error("Head-to-head bets", error, alert=False)
+    return embeds
+
+
+def h2h_my_lines(guild, user_id: int):
+    """This member's open and matched ones, then their last few results, for My bets."""
+    lines = []
+    for bet in discipline_query(
+        "SELECT * FROM h2h_bets WHERE guild_id = ? AND (maker_id = ? OR taker_id = ?) AND status IN ('open', 'matched', 'done') ORDER BY id DESC LIMIT 8",
+        (guild.id, user_id, user_id)
+    ):
+        bout = h2h_bout(bet["market_id"], bet["position"])
+        if not bout:
+            continue
+        started = bet["maker_id"] == user_id
+        mine, theirs = h2h_sides(bet, bout) if started else h2h_sides(bet, bout)[::-1]
+        stake = bet["maker_stake"] if started else bet["taker_stake"]
+        other = bet["taker_id"] if started else bet["maker_id"]
+        if bet["status"] == "open":
+            lines.append(f"🟡 {coins_text(stake)} on {mine}, waiting for {h2h_name(guild, bet['target_id']) if bet['target_id'] else 'someone'} to take it")
+        elif bet["status"] == "matched":
+            lines.append(f"🟡 {coins_text(stake)} on {mine} vs {h2h_name(guild, other)} ({theirs})")
+        else:
+            paid = bet["maker_paid"] if started else bet["taker_paid"]
+            result = "🔴 Lost" if not paid else "⚪ Refunded" if paid == stake and bet["maker_paid"] and bet["taker_paid"] else "🟢 Won"
+            lines.append(f"{result} · {coins_text(stake)} on {mine} vs {h2h_name(guild, other)}")
+    return lines
+
+
+class H2HConfirmView(discord.ui.View):
+    """Take this bet? (private)"""
+
+    def __init__(self, user_id: int, bet_id: int):
+        super().__init__(timeout=180)
+        self.user_id, self.bet_id = user_id, bet_id
+        yes = discord.ui.Button(label="Take the bet", style=discord.ButtonStyle.green)
+        yes.callback = self.yes
+        no = discord.ui.Button(label="Not now", style=discord.ButtonStyle.grey)
+        no.callback = self.no
+        self.add_item(yes)
+        self.add_item(no)
+
+    async def interaction_check(self, interaction):
+        return interaction.user.id == self.user_id
+
+    async def yes(self, interaction):
+        ok, message = take_h2h(interaction.guild, interaction.user.id, self.bet_id)
+        await interaction.response.edit_message(content=message, embed=None, view=None)
+        if ok:
+            await refresh_h2h_post(self.bet_id)
+
+    async def no(self, interaction):
+        await interaction.response.edit_message(content="Nothing was bet.", embed=None, view=None)
+
+
+async def refresh_h2h_post(bet_id: int = None, market_id: int = None):
+    if market_id is None:
+        rows = discipline_query("SELECT market_id FROM h2h_bets WHERE id = ?", (bet_id,))
+        if not rows:
+            return
+        market_id = rows[0]["market_id"]
+    _markets_to_refresh.discard(market_id)
+    await refresh_sportsbook(market_id)
+
+
+async def ask_take_h2h(interaction, bet_id: int):
+    guild = interaction.guild
+    rows = discipline_query("SELECT * FROM h2h_bets WHERE id = ? AND guild_id = ?", (bet_id, guild.id))
+    bet = rows[0] if rows else None
+    bout = h2h_bout(bet["market_id"], bet["position"]) if bet else None
+    if not bet or bet["status"] != "open" or not bout:
+        await interaction.response.send_message("❌ That bet has gone. Someone took it, or it was cancelled.", ephemeral=True)
+        return
+    maker = h2h_name(guild, bet["maker_id"])
+    if bet["maker_id"] == interaction.user.id or (bet["target_id"] and bet["target_id"] != interaction.user.id):
+        text = ("That's your own bet. You can cancel it in **My bets**." if bet["maker_id"] == interaction.user.id
+                else f"❌ That bet is only for {h2h_name(guild, bet['target_id'])}.")
+        await interaction.response.send_message(text, ephemeral=True)
+        return
+    theirs, mine = h2h_sides(bet, bout)
+    embed = discord.Embed(
+        title=f"Back {mine} against {maker}?"[:256], color=PFO_GOLD,
+        description=(f"You put in **{coins_text(bet['taker_stake'])}**. If {mine} wins you get "
+                     f"**{coins_text(bet['maker_stake'] + bet['taker_stake'])}** back. If {theirs} wins, {maker} takes it all.\n\n"
+                     f"You have {coins_text(get_wallet(guild.id, interaction.user.id)['balance'])} coins."))
+    await interaction.response.send_message(embed=embed, view=H2HConfirmView(interaction.user.id, bet_id), ephemeral=True)
+
+
+class H2HStakeModal(discord.ui.Modal, title="Your stake"):
+
+    def __init__(self, builder):
+        super().__init__(timeout=300)
+        self.builder = builder
+        self.stake = discord.ui.TextInput(label=f"Coins ({MIN_BET} to {H2H_MAX_STAKE})", placeholder="100", min_length=1, max_length=6)
+        self.add_item(self.stake)
+
+    async def on_submit(self, interaction):
+        raw = re.sub(r"[,\s]", "", str(self.stake.value))
+        b = self.builder
+        if not raw.isdigit():
+            await interaction.response.edit_message(content="❌ Type a whole number of coins.", view=b)
+            return
+        ok, message = start_h2h(interaction.guild, interaction.user.id, b.market_id, b.position, b.pick, int(raw), b.fair, b.target_id)
+        await interaction.response.edit_message(content=message, view=None if ok else b)
+        if ok:
+            await refresh_h2h_post(market_id=b.market_id)
+
+
+class H2HBuilderView(discord.ui.View):
+    """Start a head-to-head (private): who wins, what the other person puts in, who can take it."""
+
+    def __init__(self, user_id: int, market_id: int):
+        super().__init__(timeout=900)
+        self.user_id, self.market_id = user_id, market_id
+        self.position = self.pick = self.target_id = None
+        self.fair = False
+        self.build()
+
+    def build(self):
+        self.clear_items()
+        options = []
+        for bout in market_bouts(self.market_id):
+            if bout["result"] or self.user_id in (bout["fighter_a"], bout["fighter_b"]):
+                continue
+            odds = live_odds(bout)
+            for side, other in (("a", "b"), ("b", "a")):
+                options.append(discord.SelectOption(
+                    label=f"{bout['name_' + side]} ({odds[side]:.2f})"[:100], description=f"to beat {bout['name_' + other]}"[:100],
+                    value=f"{bout['position']}:{side}", default=(bout["position"], side) == (self.position, self.pick)))
+        self.has_fights = bool(options)
+        for index in range(0, min(len(options), 50), 24):       # 24 keeps both sides of a fight in the same menu
+            if index >= 48:
+                break
+            menu = discord.ui.Select(placeholder="Who wins?" if index == 0 else "Who wins? (more fights)", options=options[index:index + 24], row=index // 24)
+            menu.callback = self.choose
+            self.add_item(menu)
+        kind = discord.ui.Select(row=2, options=[
+            discord.SelectOption(label="They put in the same as me", value="same", default=not self.fair),
+            discord.SelectOption(label="They put in an amount matched to the odds", value="fair", default=self.fair)])
+        kind.callback = self.choose_kind
+        self.add_item(kind)
+        who = discord.ui.UserSelect(placeholder="Anyone can take it (or pick one person)", min_values=0, max_values=1, row=3,
+                                    default_values=[discord.Object(id=self.target_id, type=discord.User)] if self.target_id else [])
+        who.callback = self.choose_target
+        self.add_item(who)
+        post = discord.ui.Button(label="Set my stake and post it", style=discord.ButtonStyle.green, disabled=self.pick is None, row=4)
+        post.callback = self.post
+        self.add_item(post)
+
+    def text(self):
+        if not self.has_fights:
+            return "There are no fights you can bet on right now."
+        if self.pick is None:
+            return "**Start a head-to-head**\nPick who you think wins. Whoever gets it right takes both stakes."
+        bout = h2h_bout(self.market_id, self.position)
+        mine, theirs = h2h_sides({"pick": self.pick}, bout)
+        other = (f"about {coins_text(h2h_fair_stake(bout, self.pick, 100))} for every 100 you put in" if self.fair else "the same as you")
+        return f"**Start a head-to-head**\nYou back **{mine}**. They back **{theirs}** and put in {other}."
+
+    async def interaction_check(self, interaction):
+        return interaction.user.id == self.user_id
+
+    async def redraw(self, interaction):
+        self.build()
+        await interaction.response.edit_message(content=self.text(), view=self)
+
+    async def choose(self, interaction):
+        position, self.pick = interaction.data["values"][0].split(":")
+        self.position = int(position)
+        await self.redraw(interaction)
+
+    async def choose_kind(self, interaction):
+        self.fair = interaction.data["values"][0] == "fair"
+        await self.redraw(interaction)
+
+    async def choose_target(self, interaction):
+        values = interaction.data.get("values") or []
+        self.target_id = int(values[0]) if values else None
+        await self.redraw(interaction)
+
+    async def post(self, interaction):
+        await interaction.response.send_modal(H2HStakeModal(self))
+
+
+# ============================================================
+# LINKS TO THE WEBSITE
+# ============================================================
+
+def site_button(label: str, path: str = "/"):
+    return discord.ui.Button(label=label, style=discord.ButtonStyle.link, url=f"{BOT_SITE_URL}{path}")
+
+
+def site_view(label: str, path: str = "/"):
+    """{'view': ...} with one website button, ready to pass to send(). Empty if there's no website."""
+    if not BOT_SITE_URL:
+        return {}
+    view = discord.ui.View(timeout=None)
+    view.add_item(site_button(label, path))
+    return {"view": view}
+
+
+def event_path(event: str):
+    return "/event/" + urllib.parse.quote(" ".join((event or "").split()), safe="") if event else "/results"
+
+
+def result_link(event: str):
+    return site_view("Full results", event_path(event))
+
+
+# ============================================================
+# CHAT LEVELS
+#
+# Talking earns points, and points make levels. Every level-up is
+# posted in bot-commands, with coins and packs at the levels in
+# CHAT_REWARDS. Level n needs 100n + 25n(n-1) points.
+#
+# Spam scores nothing: the same message again, under 3 letters or just
+# emoji, more than 6 quickly (then 1 every 15 seconds), more than 5 in a
+# row with nobody else talking, commands, and anything in bot-commands.
+# Points halve after 600 in a day and stop at 1,000.
+#
+# Voice chat counts too: CHAT_VOICE_POINTS a minute while at least one
+# other person is there, for anyone who isn't muted or deafened.
+#
+# chat_counts only holds how many messages, never what was said. It's
+# what the website's chat activity page (Head Moderator+) shows.
+# ============================================================
+
+CHAT_ON = os.getenv("CHAT_LEVELS", "on").strip().lower() not in ("off", "no", "false", "0")
+LEVEL_CHANNEL = os.getenv("LEVEL_CHANNEL", "bot-commands").strip()
+CHAT_MESSAGE, CHAT_REPLY, CHAT_FIRST, CHAT_WELCOME_BACK = 10, 5, 20, 15
+CHAT_VOICE_POINTS = 2
+CHAT_HALF_AT, CHAT_STOP_AT = 600, 1000
+CHAT_BURST, CHAT_REFILL = 6, 15
+CHAT_ROW = 5
+CHAT_QUIET = 7 * 86400
+CHAT_KEEP_DAYS = 120
+CHAT_REWARDS = {          # level: (coins, pack)
+    5: (200, None), 10: (400, "common"), 20: (600, "common"), 30: (800, "rare"), 40: (1000, "rare"), 50: (1500, "champ"),
+}
+_chat_last_text = {}      # (guild, user): their last message, tidied
+_chat_bucket = {}         # (guild, user): [messages left, when]
+_chat_rows = {}           # channel: [who spoke last, how many in a row]
+
+
+def setup_chat_tables():
+    db = get_db()
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS chat_levels (
+            guild_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            points INTEGER NOT NULL DEFAULT 0,
+            level INTEGER NOT NULL DEFAULT 0,
+            day TEXT,
+            day_points INTEGER NOT NULL DEFAULT 0,
+            first_day TEXT,
+            last_at INTEGER,
+            back_at INTEGER,
+            PRIMARY KEY(guild_id, user_id)
+        )
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS chat_rewards (
+            guild_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            level INTEGER NOT NULL,
+            coins INTEGER NOT NULL,
+            pack TEXT,
+            pack_id INTEGER,
+            at INTEGER NOT NULL,
+            PRIMARY KEY(guild_id, user_id, level)
+        )
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS chat_counts (
+            guild_id INTEGER NOT NULL,
+            day TEXT NOT NULL,
+            hour INTEGER NOT NULL,
+            channel_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            n INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(guild_id, day, hour, channel_id, user_id)
+        )
+    """)
+    db.execute("CREATE TABLE IF NOT EXISTS chat_welcomed (guild_id INTEGER, user_id INTEGER, target_id INTEGER, day TEXT, PRIMARY KEY(guild_id, user_id, target_id, day))")
+    db.commit()
+    db.close()
+
+
+def level_points(level: int):
+    """Total points needed for this level."""
+    return 100 * level + 25 * level * (level - 1) if level > 0 else 0
+
+
+def level_for(points: int):
+    level = 0
+    while level_points(level + 1) <= points:
+        level += 1
+    return level
+
+
+def chat_row(guild_id: int, user_id: int):
+    rows = discipline_query("SELECT * FROM chat_levels WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
+    return rows[0] if rows else None
+
+
+def chat_level_line(guild_id: int, user_id: int):
+    """'Chat level 7 · 120 points to level 8', or None if they've never scored."""
+    try:
+        row = chat_row(guild_id, user_id)
+    except sqlite3.OperationalError:
+        return None
+    if not row or not row["points"]:
+        return None
+    return f"💬 Chat level **{row['level']}** · {level_points(row['level'] + 1) - row['points']:,} points to level {row['level'] + 1}"
+
+
+def chat_leaderboard(guild: discord.Guild):
+    rows = []
+    for row in discipline_query("SELECT user_id, points, level FROM chat_levels WHERE guild_id = ? AND points > 0 ORDER BY points DESC LIMIT 40", (guild.id,)):
+        member = guild.get_member(row["user_id"])
+        if member:
+            rows.append((member, row["points"], f"Level {row['level']} · {row['points']:,} points"))
+    return rows[:25]
+
+
+def add_chat_points(guild_id: int, user_id: int, points: int):
+    """Adds points under the daily limits. Returns (points given, old level, new level)."""
+    day = uk_now().strftime("%Y-%m-%d")
+    discipline_query("INSERT OR IGNORE INTO chat_levels (guild_id, user_id) VALUES (?, ?)", (guild_id, user_id), write=True)
+    row = chat_row(guild_id, user_id)
+    today = row["day_points"] if row["day"] == day else 0
+    if today >= CHAT_HALF_AT:
+        points //= 2
+    points = max(0, min(points, CHAT_STOP_AT - today))
+    total = row["points"] + points
+    level = max(row["level"], level_for(total))
+    discipline_query("UPDATE chat_levels SET points = ?, level = ?, day = ?, day_points = ? WHERE guild_id = ? AND user_id = ?",
+                     (total, level, day, today + points, guild_id, user_id), write=True)
+    return points, row["level"], level
+
+
+def chat_text(content: str):
+    """A message without mentions, links, emoji codes and odd spacing, in lower case."""
+    text = re.sub(r"<a?:\w+:\d+>|<[@#][!&]?\d+>|https?://\S+", " ", content or "")
+    return " ".join(text.lower().split())
+
+
+def chat_score(guild_id: int, user_id: int, channel_id: int, content: str, now: float = None):
+    """Is this message worth points? Keeps track of spam as it goes. Returns None, or why it scores nothing."""
+    now = time.time() if now is None else now
+    key = (guild_id, user_id)
+
+    run = _chat_rows.get(channel_id)
+    if run and run[0] == user_id:
+        run[1] += 1
+    else:
+        run = _chat_rows[channel_id] = [user_id, 1]
+
+    text = chat_text(content)
+    before = _chat_last_text.get(key)
+    _chat_last_text[key] = text[:300]
+    if len(_chat_last_text) > 4000:
+        for old in list(_chat_last_text)[:2000]:
+            _chat_last_text.pop(old, None)
+            _chat_bucket.pop(old, None)
+
+    if (content or "").lstrip()[:1] in ("/", "!"):
+        return "command"
+    if sum(1 for letter in text if letter.isalnum()) < 3:
+        return "short"
+    if text[:300] == before:
+        return "same"
+
+    left, since = _chat_bucket.get(key, (CHAT_BURST, now))
+    left = min(CHAT_BURST, left + max(0, now - since) / CHAT_REFILL)
+    if left < 1:
+        _chat_bucket[key] = (left, now)
+        return "fast"
+    _chat_bucket[key] = (left - 1, now)
+
+    if run[1] > CHAT_ROW:
+        return "alone"
+    return None
+
+
+def find_level_channel(guild):
+    channel = find_named_channel(guild, LEVEL_CHANNEL)
+    if channel is None and not LEVEL_CHANNEL.isdigit():
+        wanted = role_key(LEVEL_CHANNEL)
+        channel = next((c for c in getattr(guild, "text_channels", []) if wanted and wanted in role_key(c.name)), None)
+    return channel
+
+
+def reward_text(coins: int, pack: str):
+    return f"{coins_text(coins)} coins" + (f" and a {PACK_NAMES[pack]}" if pack else "")
+
+
+def next_reward(level: int):
+    coming = [n for n in CHAT_REWARDS if n > level]
+    return min(coming) if coming else None
+
+
+class LevelPackButton(discord.ui.DynamicItem[discord.ui.Button], template=r"pfo_level_(?P<user>\d+)_(?P<level>\d+)"):
+    """Open pack, under a level-up post. Keeps working after a restart."""
+
+    def __init__(self, user_id: int, level: int):
+        super().__init__(discord.ui.Button(label="Open pack", style=discord.ButtonStyle.green, custom_id=f"pfo_level_{user_id}_{level}"))
+        self.user_id, self.level = user_id, level
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["user"]), int(match["level"]))
+
+    async def callback(self, interaction):
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message("That pack isn't yours. Chat to level up and earn your own.", ephemeral=True)
+            return
+        guild = interaction.guild
+        rows = discipline_query("SELECT * FROM chat_rewards WHERE guild_id = ? AND user_id = ? AND level = ?", (guild.id, self.user_id, self.level))
+        if not rows or not rows[0]["pack"]:
+            await interaction.response.send_message("There's no pack here.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        pack_id = rows[0]["pack_id"]
+        if not pack_id:
+            pack_id = open_pack(guild, self.user_id, rows[0]["pack"], 0)
+            if not pack_id:
+                await interaction.followup.send("There are no cards to pull yet. Try again once there are some fighter cards.", ephemeral=True)
+                return
+            discipline_query("UPDATE chat_rewards SET pack_id = ? WHERE guild_id = ? AND user_id = ? AND level = ?",
+                             (pack_id, guild.id, self.user_id, self.level), write=True)
+        await send_pack_result(interaction, pack_id)
+
+
+def pay_chat_rewards(guild, user_id: int, level: int):
+    """Gives every reward up to this level they haven't had. Returns [(level, coins, pack)]. New members wait their 7 days."""
+    had = {row["level"] for row in discipline_query("SELECT level FROM chat_rewards WHERE guild_id = ? AND user_id = ?", (guild.id, user_id))}
+    due = [n for n in sorted(CHAT_REWARDS) if n <= level and n not in had]
+    if not due or member_too_new(guild, user_id):
+        return []
+    paid = []
+    for n in due:
+        coins, pack = CHAT_REWARDS[n]
+        discipline_query("INSERT INTO chat_rewards (guild_id, user_id, level, coins, pack, at) VALUES (?, ?, ?, ?, ?, ?)",
+                         (guild.id, user_id, n, coins, pack, int(time.time())), write=True)
+        add_coins(guild.id, user_id, coins, f"chatlevel:{n}")
+        paid.append((n, coins, pack))
+    return paid
+
+
+async def after_chat_points(guild, user_id: int, old: int, new: int):
+    """Posts a level-up (and pays its reward). Also pays rewards a new member was waiting for."""
+    paid = pay_chat_rewards(guild, user_id, new)
+    if new <= old and not paid:
+        return
+    channel = find_level_channel(guild)
+    if not channel:
+        return
+    member = guild.get_member(user_id)
+    name = name_without_record(member.display_name) if member else "Someone"
+    lines = []
+    for level, coins, pack in paid:
+        lines.append(f"Level {level} reward: **{reward_text(coins, pack)}**." if new <= old or len(paid) > 1 else f"Reward: **{reward_text(coins, pack)}**.")
+    waiting = [n for n in CHAT_REWARDS if old < n <= new and n not in {row[0] for row in paid}]
+    if waiting:
+        lines.append(f"Your reward unlocks once you've been in the server for {MIN_MEMBER_DAYS} days.")
+    coming = next_reward(new)
+    if coming:
+        lines.append(f"Next reward at level {coming}.")
+    embed = discord.Embed(title=f"{name} is now level {new}" if new > old else f"{name}'s level reward is in", description="\n".join(lines) or None, color=PFO_GOLD)
+    picture = getattr(getattr(member, "display_avatar", None), "url", None)
+    if picture:
+        embed.set_thumbnail(url=picture)
+    extra = {}
+    packs = [level for level, _, pack in paid if pack]
+    if packs:
+        view = discord.ui.View(timeout=None)
+        for level in packs[:5]:
+            view.add_item(LevelPackButton(user_id, level))
+        extra["view"] = view
+    try:
+        await channel.send(content=f"<@{user_id}>" if paid else None, embed=embed, **extra)
+    except Exception as error:
+        note_error("Chat levels", error, alert=False)
+
+
+@bot.listen("on_message")
+async def chat_levels_listener(message):
+
+    if not CHAT_ON or not message.guild or getattr(message.author, "bot", False) or getattr(message, "webhook_id", None):
+        return
+    if message.type not in (discord.MessageType.default, discord.MessageType.reply):
+        return
+
+    try:
+        guild, user_id, now = message.guild, message.author.id, int(time.time())
+        channel_id = getattr(message.channel, "parent_id", None) if isinstance(message.channel, discord.Thread) else message.channel.id
+        channel_id = channel_id or message.channel.id
+        clock = uk_now()
+        day = clock.strftime("%Y-%m-%d")
+        discipline_query("INSERT INTO chat_counts (guild_id, day, hour, channel_id, user_id, n) VALUES (?, ?, ?, ?, ?, 1) "
+                         "ON CONFLICT(guild_id, day, hour, channel_id, user_id) DO UPDATE SET n = n + 1",
+                         (guild.id, day, clock.hour, channel_id, user_id), write=True)
+
+        discipline_query("INSERT OR IGNORE INTO chat_levels (guild_id, user_id) VALUES (?, ?)", (guild.id, user_id), write=True)
+        row = chat_row(guild.id, user_id)
+        came_back = bool(row["last_at"] and now - row["last_at"] >= CHAT_QUIET)
+        discipline_query("UPDATE chat_levels SET last_at = ?, back_at = CASE WHEN ? THEN ? ELSE back_at END WHERE guild_id = ? AND user_id = ?",
+                         (now, came_back, now, guild.id, user_id), write=True)
+
+        level_channel = find_level_channel(guild)
+        if level_channel and channel_id == level_channel.id:
+            return
+        if chat_score(guild.id, user_id, message.channel.id, message.content) is not None:
+            return
+
+        points = CHAT_MESSAGE
+        if row["first_day"] != day:
+            points += CHAT_FIRST
+            discipline_query("UPDATE chat_levels SET first_day = ? WHERE guild_id = ? AND user_id = ?", (day, guild.id, user_id), write=True)
+
+        target = getattr(getattr(message.reference, "resolved", None), "author", None) if message.reference else None
+        if target is not None and target.id != user_id and not getattr(target, "bot", False):
+            points += CHAT_REPLY
+            theirs = chat_row(guild.id, target.id)
+            if theirs and theirs["back_at"] and now - theirs["back_at"] < 86400:
+                seen = discipline_query("SELECT 1 FROM chat_welcomed WHERE guild_id = ? AND user_id = ? AND target_id = ? AND day = ?", (guild.id, user_id, target.id, day))
+                if not seen:
+                    points += CHAT_WELCOME_BACK
+                    discipline_query("INSERT OR IGNORE INTO chat_welcomed VALUES (?, ?, ?, ?)", (guild.id, user_id, target.id, day), write=True)
+
+        _, old, new = add_chat_points(guild.id, user_id, points)
+        await after_chat_points(guild, user_id, old, new)
+    except Exception as error:
+        note_error("Chat levels", error)
+
+
+def voice_talkers(channel):
+    """Who earns voice points in this channel right now: 2 or more people there who aren't muted or deafened."""
+    found = []
+    for member in getattr(channel, "members", []):
+        state = getattr(member, "voice", None)
+        if getattr(member, "bot", False) or not state:
+            continue
+        if state.self_mute or state.mute or state.self_deaf or state.deaf or getattr(state, "suppress", False):
+            continue
+        found.append(member)
+    return found if len(found) >= 2 else []
+
+
+async def check_voice_points():
+    """Every minute."""
+    if not CHAT_ON:
+        return
+    for guild in list(getattr(bot, "guilds", [])):
+        for channel in getattr(guild, "voice_channels", []):
+            if getattr(guild, "afk_channel", None) == channel:
+                continue
+            for member in voice_talkers(channel):
+                _, old, new = add_chat_points(guild.id, member.id, CHAT_VOICE_POINTS)
+                await after_chat_points(guild, member.id, old, new)
+
+
+def tidy_chat_counts():
+    """Once a day: old counts are dropped."""
+    day = uk_now().strftime("%Y-%m-%d")
+    if get_meta("chat_tidied") == day:
+        return
+    set_meta("chat_tidied", day)
+    cutoff = (uk_now() - timedelta(days=CHAT_KEEP_DAYS)).strftime("%Y-%m-%d")
+    discipline_query("DELETE FROM chat_counts WHERE day < ?", (cutoff,), write=True)
+    discipline_query("DELETE FROM chat_welcomed WHERE day < ?", (cutoff,), write=True)
+
+
+# ============================================================
+# SUGGESTION BOX
+#
+# /suggest, or the box at the bottom of the website's home page. Only
+# Helper+ can read them: on the website's /suggestions page, or with the
+# Read suggestions button they get when they use /suggest.
+# ============================================================
+
+IDEA_MAX, IDEAS_PER_DAY = 1000, 5
+IDEA_STATUSES = {"new": "New", "planned": "Planned", "done": "Done", "no": "Not doing"}
+
+
+def setup_idea_table():
+    db = get_db()
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS member_ideas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            guild_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            source TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'new',
+            created_at INTEGER NOT NULL,
+            changed_by INTEGER,
+            changed_at INTEGER
+        )
+    """)
+    db.commit()
+    db.close()
+
+
+def add_idea(guild_id: int, user_id: int, text: str, source: str):
+    """Returns (ok, message). source: 'discord' or 'website'."""
+    text = (text or "").strip()
+    if len(text) < 5:
+        return False, "Write a bit more so staff know what you mean."
+    if len(text) > IDEA_MAX:
+        return False, f"That's too long. Keep it under {IDEA_MAX:,} characters."
+    since = int(time.time()) - 86400
+    if discipline_query("SELECT COUNT(*) AS n FROM member_ideas WHERE guild_id = ? AND user_id = ? AND created_at > ?", (guild_id, user_id, since))[0]["n"] >= IDEAS_PER_DAY:
+        return False, f"You can send {IDEAS_PER_DAY} a day. Try again tomorrow."
+    discipline_query("INSERT INTO member_ideas (guild_id, user_id, text, source, created_at) VALUES (?, ?, ?, ?, ?)",
+                     (guild_id, user_id, text, source, int(time.time())), write=True)
+    return True, "Thanks, the staff team can see it now."
+
+
+def new_ideas(guild_id: int):
+    return discipline_query("SELECT COUNT(*) AS n FROM member_ideas WHERE guild_id = ? AND status = 'new'", (guild_id,))[0]["n"]
+
+
+class SuggestModal(discord.ui.Modal, title="Send a suggestion"):
+
+    def __init__(self):
+        super().__init__(timeout=1800)
+        self.idea = discord.ui.TextInput(label="Your suggestion", style=discord.TextStyle.paragraph, min_length=5, max_length=IDEA_MAX,
+                                         placeholder="What would make PFO better?")
+        self.add_item(self.idea)
+
+    async def on_submit(self, interaction):
+        ok, message = add_idea(interaction.guild.id, interaction.user.id, str(self.idea.value), "discord")
+        embed = discord.Embed(title="Suggestion sent" if ok else "Not sent", description=message, color=PFO_GOLD)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+class IdeasView(discord.ui.View):
+    """What Helper+ get from /suggest: send one, or read them (private)."""
+
+    PER_PAGE = 5
+
+    def __init__(self, user_id: int, page: int = None):
+        super().__init__(timeout=900)
+        self.user_id, self.page = user_id, page
+        send = discord.ui.Button(label="Send a suggestion", style=discord.ButtonStyle.green)
+        send.callback = self.send
+        self.add_item(send)
+        read = discord.ui.Button(label="Read suggestions" if page is None else "Older", style=discord.ButtonStyle.grey)
+        read.callback = self.read
+        self.add_item(read)
+        if BOT_SITE_URL:
+            self.add_item(site_button("Open on the website", "/suggestions"))
+
+    async def interaction_check(self, interaction):
+        return interaction.user.id == self.user_id and is_staff(interaction)
+
+    async def send(self, interaction):
+        await interaction.response.send_modal(SuggestModal())
+
+    async def read(self, interaction):
+        page = 0 if self.page is None else self.page + 1
+        rows = discipline_query("SELECT * FROM member_ideas WHERE guild_id = ? ORDER BY (status = 'new') DESC, id DESC LIMIT ? OFFSET ?",
+                                (interaction.guild.id, self.PER_PAGE, page * self.PER_PAGE))
+        if not rows and page:
+            page, rows = 0, discipline_query("SELECT * FROM member_ideas WHERE guild_id = ? ORDER BY (status = 'new') DESC, id DESC LIMIT ?",
+                                             (interaction.guild.id, self.PER_PAGE))
+        embed = discord.Embed(title=f"Suggestions · {new_ideas(interaction.guild.id)} new", color=PFO_GOLD)
+        for row in rows:
+            text = row["text"] if len(row["text"]) <= 600 else row["text"][:597] + "..."
+            embed.add_field(name=f"{h2h_name(interaction.guild, row['user_id'])} · {IDEA_STATUSES.get(row['status'], row['status'])}"[:256],
+                            value=f"{text}\n-# <t:{row['created_at']}:R>, from {'Discord' if row['source'] == 'discord' else 'the website'}", inline=False)
+        if not rows:
+            embed.description = "Nobody has sent one yet."
+        await interaction.response.edit_message(content=None, embed=embed, view=IdeasView(self.user_id, page))
+
+
+@bot.tree.command(name="suggest", description="Send the staff team an idea for PFO. Other members won't see it.")
+async def suggest(interaction: discord.Interaction):
+    if not interaction.guild:
+        await interaction.response.send_message("❌ Use this in the PFO server.", ephemeral=True)
+        return
+    if is_staff(interaction):
+        count = new_ideas(interaction.guild.id)
+        await interaction.response.send_message(f"**{count}** new {'suggestion' if count == 1 else 'suggestions'} from members.",
+                                                view=IdeasView(interaction.user.id), ephemeral=True)
+        return
+    await interaction.response.send_modal(SuggestModal())
+
+
+# ============================================================
+# HOW PFO WORKS
+# ============================================================
+
+def how_pfo_works_text():
+    """The guide /howpfoworks posts. Discord allows 2,000 characters."""
+    return "\n".join([
+        "# 👊 How PFO works",
+        "PFO is a UFC 6 league. You fight other members, build a record, climb the rankings and go for a belt.",
+        "## 🥊 Getting a fight",
+        "1. **Verify** to get the Fighter role",
+        "2. **Pick your UFC 6 fighter.** This sets your weight class",
+        "3. **Sign up** when sign-ups open, on the post here or on the website",
+        "4. **Picked?** The bot DMs you your opponent, so keep your DMs open",
+        "5. **Live Cards:** press **Check in** in that DM before the card starts",
+        "## 📈 Rankings and belts",
+        "Staff log every result and your record updates by itself. Each weight class has a champion and a top 15. Beat someone ranked above you "
+        "and you can take their spot. Win a title fight and the belt is yours.",
+        "## ⚠️ Turn up for your fights",
+        f"Miss a booked fight and you get a warning. **{MAX_WARNINGS} warnings is a {'week' if SUSPENSION_DAYS == 7 else str(SUSPENSION_DAYS) + '-day'}"
+        f"{chr(39) + 's' if SUSPENSION_DAYS == 7 else ''} suspension.** If you can't make it, tell staff as early as you can.",
+        f"## {COIN} Coins",
+        "Everyone starts with some and you earn more by fighting. You also get a free `/spin` every day and `/tasks` every week. "
+        "Spend them in `/shop`. Coins are only points and can't be cashed out.",
+        f"-# Some of this unlocks after your first {MIN_MEMBER_DAYS} days in the server.",
+        "## 🎯 Betting and fantasy",
+        f"Bet coins on a card from the sportsbook post. You can't bet on your own fight. With `/fantasy`, pick {FANTASY_TEAM_SIZE} fighters "
+        "and score points when they do well.",
+        "## 🌐 More",
+        f"Rankings, records, results and cards: {BOT_SITE_URL}",
+        "Every command you can use: `/help`",
+        "Stuck? Ask any of the staff team.",
+    ])
+
+
+@bot.tree.command(name="howpfoworks", description="Post the How PFO works guide in this channel (Moderator+).")
+async def howpfoworks(interaction: discord.Interaction):
+    if not is_moderator_plus(interaction):
+        await interaction.response.send_message(f"❌ {MODERATOR_ONLY_TEXT} can post the guide.", ephemeral=True)
+        return
+    try:
+        await interaction.channel.send(how_pfo_works_text(), suppress_embeds=True, **site_view("Open the full guide", "/how-pfo-works"))
+    except discord.Forbidden:
+        await interaction.response.send_message("❌ I can't post in this channel. Check my permissions here.", ephemeral=True)
+        return
+    await interaction.response.send_message("✅ Posted.", ephemeral=True)
+
+
+# ============================================================
+# RIGHT-CLICK: FIGHTER STATS
+# ============================================================
+
+def fighter_stats_embed(guild: discord.Guild, member):
+    """Record, streak, finishes, the last 3 fights and the next one."""
+
+    stats = get_fighter_stats(guild.id, member.id, member.display_name)
+    embed = discord.Embed(title=name_without_record(member.display_name), color=PFO_GOLD)
+    embed.set_author(name="PFO • FIGHTER STATS", icon_url=asset_url(LOGO_FILE))
+    picture = getattr(getattr(member, "display_avatar", None), "url", None)
+    if picture:
+        embed.set_thumbnail(url=picture)
+
+    ranks = [("👑 " + row["weight"] + " champion") if row["rank"] == 0 else f"#{row['rank']} {row['weight']}" for row in get_user_rankings(guild.id, member.id)]
+    fights = stats["fights"] if stats else []
+
+    if not fights and not (stats and (stats["wins"] or stats["losses"] or stats["draws"])):
+        embed.description = ("\n".join(ranks) + "\n\n" if ranks else "") + "No fights logged yet."
+        return embed
+
+    if ranks:
+        embed.description = " · ".join(ranks)
+    embed.add_field(name="Record", value=stats_record(stats))
+    embed.add_field(name="Streak", value=stats["streak"] or "None")
+    embed.add_field(name="Finishes", value=f"{stats['finish_rate']}%" if stats["finish_rate"] is not None else "None yet")
+
+    lines = []
+    for fight in list(reversed(fights))[:3]:
+        other = fight["loser_name"] if fight["winner_id"] == member.id else fight["winner_name"]
+        other = name_without_record(other or "") or "Unknown"
+        if fight["method"] in ("DRAW", "NC"):
+            lines.append(f"{'Draw' if fight['method'] == 'DRAW' else 'No contest'} with {other}")
+            continue
+        how = METHOD_NAMES.get(fight["method"], fight["method"])
+        if fight["round"] and fight["method"] in ("KO/TKO", "SUB"):
+            how += f", round {fight['round']}"
+        lines.append(f"{'**Beat**' if fight_is_win_for(fight, member.id, member.display_name) else '**Lost to**'} {other} by {how}")
+    if lines:
+        embed.add_field(name="Last fights", value="\n".join(lines), inline=False)
+
+    try:
+        import website
+        found = website.find_next_fight(website.Ctx(globals(), guild), member.id)
+        if found:
+            when = f", <t:{int(found[2])}:f>" if found[2] else ""
+            embed.add_field(name="Next fight", value=f"{fight_display_name(guild, found[0], 'To be announced')} on {found[1]}{when}", inline=False)
+    except Exception as error:
+        print(f"Next fight lookup failed: {error}")
+    return embed
+
+
+@bot.tree.context_menu(name="Fighter stats")
+async def fighter_stats_menu(interaction: discord.Interaction, member: discord.Member):
+    if member.bot:
+        await interaction.response.send_message("Bots don't fight. Yet.", ephemeral=True)
+        return
+    extra = {}
+    if BOT_SITE_URL:
+        view = discord.ui.View(timeout=None)
+        if has_record_data(interaction.guild.id, member.id):
+            view.add_item(site_button("Full profile", f"/fighter/{member.id}"))
+            if member.id != interaction.user.id and has_record_data(interaction.guild.id, interaction.user.id):
+                view.add_item(site_button("Compare with me", f"/compare?a={interaction.user.id}&b={member.id}"))
+        if view.children:
+            extra["view"] = view
+    await interaction.response.send_message(embed=fighter_stats_embed(interaction.guild, member), ephemeral=True, **extra)
+
+
+# ============================================================
+# A BOOKED FIGHTER LEFT THE SERVER
+#
+# Posted in pfo-bot straight away, with Find a replacement and Cancel
+# the fight (Helper+, the same as /replacefight and /cancelfight).
+# Nothing changes until staff press something.
+# ============================================================
+
+def upcoming_bookings(guild: discord.Guild, user_id: int):
+    """[(notice, opponent id, spot)] on cards that have been DMed and aren't over."""
+    found, now = [], time.time()
+    for notice in discipline_query("SELECT * FROM card_notices WHERE guild_id = ? ORDER BY id DESC LIMIT 6", (guild.id,)):
+        raw = str((notice["event_date"] if notice["kind"] == "live_card" else notice["deadline"]) or "")
+        if raw.isdigit():
+            if int(raw) < now - (4 if notice["kind"] == "live_card" else 12) * 3600:
+                continue
+        elif now - notice_created_ts(notice) > 7 * 86400:
+            continue
+        done = results_logged_for(guild.id, [(a, b) for a, b, _ in notice_layout(notice)], notice["created_at"])
+        for a, b, spot in active_layout(notice):
+            if user_id in (a, b) and frozenset((a, b)) not in done:
+                found.append((notice, b if user_id == a else a, spot))
+    return found
+
+
+def still_booked(guild, notice_id: int, a: int, b: int):
+    """The card, if this fight is still on it with no result."""
+    notice = get_notice(notice_id)
+    if not notice or notice["guild_id"] != guild.id:
+        return None
+    pair = frozenset((a, b))
+    if pair not in {frozenset((x, y)) for x, y, _ in active_layout(notice)}:
+        return None
+    return None if pair in results_logged_for(guild.id, [(a, b)], notice["created_at"]) else notice
+
+
+def replacement_options(guild, notice, left_id: int, opponent_id: int, limit: int = 3):
+    """[(id, line)]: people who signed up and weren't picked come first, then anyone in the division."""
+    on_card = {who for a, b, _ in notice_layout(notice) for who in (a, b)}
+    sessions = discipline_query("SELECT id FROM signup_sessions WHERE guild_id = ? AND signup_type = ? ORDER BY id DESC LIMIT 1", (guild.id, notice["kind"]))
+    signed = [row["discord_user_id"] for row in discipline_query("SELECT discord_user_id FROM signups WHERE session_id = ?", (sessions[0]["id"],))] if sessions else []
+    signed = [who for who in signed if who not in on_card and guild.get_member(who)]
+    cache, picked = {}, []
+    for row in suggest_opponents(guild, opponent_id, signed, limit, cache):
+        picked.append((row["id"], "Signed up, not picked", row))
+    if len(picked) < limit:
+        others = [m.id for m in guild.members if not m.bot and m.id not in on_card and m.id not in signed and is_tracked_fighter(m)]
+        for row in suggest_opponents(guild, opponent_id, others, limit, cache):
+            if row["same"] and len(picked) < limit:
+                picked.append((row["id"], "Didn't sign up, so ask them first", row))
+    out = []
+    for who, source, row in picked:
+        out.append((who, f"**{fight_display_name(guild, who, 'Fighter')}** · {source}" + (f"\n-# {' · '.join(row['why'])}" if row["why"] else "")))
+    return out
+
+
+class LeftFighterButton(discord.ui.DynamicItem[discord.ui.Button],
+                        template=r"pfo_left_(?P<what>find|off|book)_(?P<notice>\d+)_(?P<left>\d+)_(?P<opp>\d+)_(?P<new>\d+)"):
+    """The buttons on the alert. They keep working after a restart."""
+
+    def __init__(self, what: str, notice_id: int, left_id: int, opponent_id: int, new_id: int = 0, label: str = None):
+        look = {"find": ("Find a replacement", discord.ButtonStyle.green), "off": ("Cancel the fight", discord.ButtonStyle.red),
+                "book": (label or "Book them", discord.ButtonStyle.green)}[what]
+        super().__init__(discord.ui.Button(label=look[0][:80], style=look[1], custom_id=f"pfo_left_{what}_{notice_id}_{left_id}_{opponent_id}_{new_id}"))
+        self.what, self.notice_id, self.left_id, self.opponent_id, self.new_id = what, notice_id, left_id, opponent_id, new_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["what"], int(match["notice"]), int(match["left"]), int(match["opp"]), int(match["new"]), getattr(item, "label", None))
+
+    async def callback(self, interaction):
+        if not is_staff(interaction):
+            await interaction.response.send_message(f"❌ {STAFF_ONLY_TEXT} can change the card.", ephemeral=True)
+            return
+        guild = interaction.guild
+        notice = still_booked(guild, self.notice_id, self.left_id, self.opponent_id)
+        if not notice:
+            await interaction.response.send_message("That fight has already been changed, cancelled or finished.", ephemeral=True)
+            return
+        other = fight_display_name(guild, self.opponent_id, "their opponent")
+        await interaction.response.defer(ephemeral=self.what != "find", thinking=True)
+
+        if self.what == "find":
+            options = replacement_options(guild, notice, self.left_id, self.opponent_id)
+            if not options:
+                await interaction.followup.send("I couldn't find anyone free in that division. Use `/replacefight` to pick someone yourself.")
+                return
+            view = discord.ui.View(timeout=None)
+            for who, _ in options:
+                view.add_item(LeftFighterButton("book", self.notice_id, self.left_id, self.opponent_id, who, f"Book {fight_display_name(guild, who, 'them')}"))
+            embed = discord.Embed(title=f"Who could fight {other}?", description="\n\n".join(line for _, line in options), color=PFO_GOLD)
+            embed.set_footer(text="Booking someone DMs them and the opponent, and updates the betting.")
+            await interaction.followup.send(embed=embed, view=view)
+            return
+
+        if self.what == "off":
+            await interaction.followup.send("✅ " + await web_cancel_fight(guild, interaction.user.id, notice, self.left_id, self.opponent_id, True, True), ephemeral=True)
+            return
+
+        replacement = guild.get_member(self.new_id)
+        if not replacement:
+            await interaction.followup.send("❌ They've left the server too.", ephemeral=True)
+            return
+        if self.new_id in {who for a, b, _ in active_layout(notice) for who in (a, b)}:
+            await interaction.followup.send("❌ They're already on this card.", ephemeral=True)
+            return
+        lines = await replace_fighter(guild, notice, self.left_id, name_without_record(await departed_name(self.left_id) or "the old fighter"), replacement, True, interaction.user.id)
+        await interaction.followup.send(("✅ " + "\n".join(lines))[:1900], ephemeral=True)
+
+
+@bot.listen("on_member_remove")
+async def booked_fighter_left(member):
+
+    if getattr(member, "bot", False):
+        return
+    guild = member.guild
+    try:
+        name = name_without_record(member.display_name)
+        try:
+            DEPARTED_NAME_CACHE[member.id] = name
+        except Exception:
+            pass
+        told = set()
+        for notice, opponent_id, spot in upcoming_bookings(guild, member.id):
+            raw = str((notice["event_date"] if notice["kind"] == "live_card" else notice["deadline"]) or "")
+            event = notice["event"] or ("the Live Card" if notice["kind"] == "live_card" else "Fight Night")
+            told.add(event_key(event))
+            lines = [f"They're booked on **{event}**" + (f", <t:{raw}:f>." if raw.isdigit() else "."),
+                     f"{(spot['slot'] if spot and spot['slot'] else 'Fight')} against **{fight_display_name(guild, opponent_id, 'Unknown')}**."]
+            staked = 0
+            for bout in discipline_query("""
+                SELECT bet_fights.* FROM bet_fights JOIN bet_markets ON bet_markets.id = bet_fights.market_id
+                WHERE bet_markets.guild_id = ? AND bet_fights.result IS NULL AND ((fighter_a = ? AND fighter_b = ?) OR (fighter_a = ? AND fighter_b = ?))
+            """, (guild.id, member.id, opponent_id, opponent_id, member.id)):
+                staked += live_odds(bout)["pool"]
+                staked += sum(bet["maker_stake"] + (bet["taker_stake"] if bet["status"] == "matched" else 0)
+                              for bet in h2h_rows(bout["market_id"], "open", "matched") if bet["position"] == bout["position"])
+            if staked:
+                lines.append(f"{coins_text(staked)} coins are bet on this fight.")
+            await _post_left_alert(guild, name, lines, [LeftFighterButton("find", notice["id"], member.id, opponent_id),
+                                                        LeftFighterButton("off", notice["id"], member.id, opponent_id)])
+
+        # A card that's saved but hasn't been DMed yet.
+        for card in discipline_query("SELECT * FROM fight_cards WHERE guild_id = ? ORDER BY id DESC LIMIT 3", (guild.id,)):
+            if event_key(card["event"]) in told or event_fights(guild.id, card["event"]):
+                continue
+            stamp = parse_stamp(card["created_at"])
+            if stamp and time.time() - stamp.timestamp() > 21 * 86400:
+                continue
+            if any(event_key(notice["event"] or "") == event_key(card["event"]) for notice in
+                   discipline_query("SELECT event FROM card_notices WHERE guild_id = ? ORDER BY id DESC LIMIT 10", (guild.id,))):
+                continue
+            for a, b, _ in saved_card_bouts(card["id"]):
+                if member.id in (a, b):
+                    told.add(event_key(card["event"]))
+                    await _post_left_alert(guild, name, [f"They're on the saved card for **{card['event']}**, which hasn't been sent out yet.",
+                                                         f"Against **{fight_display_name(guild, b if member.id == a else a, 'Unknown')}**. Change it in the card builder or with `/createfights`."],
+                                           [site_button("Open the card builder", "/cardbuilder")] if BOT_SITE_URL else [])
+    except Exception as error:
+        note_error("Booked fighter left", error)
+
+
+async def _post_left_alert(guild, name: str, lines: list, items: list):
+    channel = find_suggestions_channel(guild)
+    if not channel:
+        return
+    embed = discord.Embed(title=f"{name} left the server"[:256], description="\n".join(lines), color=PFO_GOLD, timestamp=discord.utils.utcnow())
+    embed.set_author(name="PFO • CARD CHANGE", icon_url=asset_url(LOGO_FILE))
+    view = discord.ui.View(timeout=None)
+    for item in items:
+        view.add_item(item)
+    await channel.send(embed=embed, **({"view": view} if items else {}))
+
+
+# ============================================================
+# WEBSITE CHANNEL AND BOT STATUS
+#
+# Make a channel called "website" (WEBSITE_CHANNEL in Railway changes the
+# name) and the bot keeps one post there: the next event, and buttons
+# to the website. It edits the same post, and puts it back if it's
+# deleted. The bot's status shows the next event, or the fight that's on.
+# ============================================================
+
+WEBSITE_CHANNEL = os.getenv("WEBSITE_CHANNEL", "website").strip()
+BOT_STATUS_ON = os.getenv("BOT_STATUS", "on").strip().lower() not in ("off", "no", "false", "0")
+_site_post = {"status": None}
+
+
+def whats_on(guild: discord.Guild):
+    """{"event": next event or None, "live": (event name, a, b) or None, "signups": [titles]}"""
+    import website
+    ctx = website.Ctx(globals(), guild)
+    return {"event": website.next_event(ctx), "live": website.fight_on_now(ctx), "signups": [title for title, _ in website.open_signups(ctx)]}
+
+
+def status_text(guild, now: dict):
+    if now["live"]:
+        _, a, b = now["live"]
+        return f"LIVE: {fight_display_name(guild, a, 'Fighter')} vs {fight_display_name(guild, b, 'Fighter')}"
+    event = now["event"]
+    if event:
+        if not event["when"]:
+            return f"Next: {event['name']}"
+        when = to_uk(event["when"])
+        text = f"{when.strftime('%a')} {when.day} {when.strftime('%b')}" + ("" if event.get("kind") == "fight_night" else when.strftime(", %H:%M UK"))
+        return f"{event['name']}, {'fights due ' if event.get('kind') == 'fight_night' else ''}{text}"
+    if now["signups"]:
+        return f"Sign-ups open: {now['signups'][0]}"
+    return BOT_SITE_URL.replace("https://", "").replace("http://", "") or "PFO"
+
+
+def to_uk(unix: int):
+    import website
+    return website.uk_time(int(unix))
+
+
+def website_post(guild, now: dict):
+    """The embed for the website channel."""
+    event = now["event"]
+    embed = discord.Embed(color=PFO_GOLD, url=BOT_SITE_URL)
+    embed.set_author(name="PFO • WEBSITE", icon_url=asset_url(LOGO_FILE))
+    lines = []
+    if now["live"]:
+        name, a, b = now["live"]
+        embed.title = f"{name} is live"
+        lines.append(f"On now: **{fight_display_name(guild, a, 'Fighter')}** vs **{fight_display_name(guild, b, 'Fighter')}**")
+    elif event:
+        embed.title = f"Next event: {event['name']}"
+        if event["when"]:
+            lines.append(("Fights due by " if event.get("kind") == "fight_night" else "") + f"<t:{int(event['when'])}:F> (<t:{int(event['when'])}:R>)")
+        if event["bouts"]:
+            a, b = (event["bouts"][0] if event.get("main_first") else event["bouts"][-1])[:2]
+            lines.append(f"Main event: **{fight_display_name(guild, a, 'Fighter')}** vs **{fight_display_name(guild, b, 'Fighter')}**")
+            lines.append(f"{len(event['bouts'])} fight{'s' if len(event['bouts']) != 1 else ''} on the card")
+    else:
+        embed.title = "The PFO website"
+        lines.append("Rankings, records, results, betting and fantasy.")
+    if now["signups"]:
+        lines.append(f"Sign-ups are open: {', '.join(now['signups'])}")
+    embed.description = "\n".join(lines)
+    return embed
+
+
+def website_post_view():
+    view = discord.ui.View(timeout=None)
+    for label, path in (("Open the website", "/"), ("Rankings", "/rankings"), ("Sportsbook", "/sportsbook"), ("Fantasy", "/fantasy"), ("Results", "/results")):
+        view.add_item(site_button(label, path))
+    return view
+
+
+async def check_website_channel(guild, now: dict):
+    channel = find_named_channel(guild, WEBSITE_CHANNEL)
+    if not channel or not BOT_SITE_URL:
+        return
+    embed = website_post(guild, now)
+    key = hashlib.sha256(json.dumps([embed.title, embed.description], ensure_ascii=False).encode()).hexdigest()[:10]
+    if now["event"] and now["event"]["bouts"] and website_running():
+        embed.set_image(url=f"{BOT_SITE_URL}/og/next/card.png?v={key}")
+    meta = f"website_post:{guild.id}"
+    saved = (get_meta(meta) or "").split(":")            # channel, message, what it says
+    if len(saved) == 3 and saved[0] == str(channel.id) and saved[1]:
+        if saved[2] == key:
+            return
+        try:
+            message = await channel.fetch_message(int(saved[1]))
+            await message.edit(embed=embed, view=website_post_view())
+            set_meta(meta, f"{channel.id}:{message.id}:{key}")
+            return
+        except discord.NotFound:
+            pass
+    message = await channel.send(embed=embed, view=website_post_view())
+    set_meta(meta, f"{channel.id}:{message.id}:{key}")
+
+
+@bot.listen("on_raw_message_delete")
+async def website_post_deleted(payload):
+    """Someone deleted the website post: forget it, so the next check puts it back."""
+    if payload.guild_id:
+        saved = (get_meta(f"website_post:{payload.guild_id}") or "").split(":")
+        if len(saved) == 3 and saved[1] == str(payload.message_id):
+            set_meta(f"website_post:{payload.guild_id}", "")
+
+
+async def check_site_links():
+    """Every minute: the website channel's post, and the bot's status."""
+    guilds = list(getattr(bot, "guilds", []))
+    guild = next((g for g in guilds if GUILD_ID and g.id == int(GUILD_ID)), guilds[0] if guilds else None)
+    if not guild:
+        return
+    now = await asyncio.to_thread(whats_on, guild)
+    if BOT_STATUS_ON:
+        text = status_text(guild, now)[:120]
+        if text != _site_post["status"]:
+            await bot.change_presence(activity=discord.CustomActivity(name=text))
+            _site_post["status"] = text
+    await check_website_channel(guild, now)
+
+
+@bot.listen("on_ready")
+async def status_after_reconnect():
+    _site_post["status"] = None       # Discord forgets it when the bot reconnects
+
+
+async def extras_tick():
+    """Every minute, each part on its own so one problem doesn't stop the rest."""
+    for name, job in (("Voice points", check_voice_points), ("Website channel", check_site_links)):
+        try:
+            await job()
+        except Exception as error:
+            print(f"{name} error: {error}")
+            note_error(f"Scheduled: {name}", error)
+    try:
+        tidy_chat_counts()
+    except Exception as error:
+        note_error("Scheduled: Chat counts", error)
 
 
 setup_database()
