@@ -574,6 +574,8 @@ def next_event(ctx):
                 continue
             if kind != "live_card" and when < now - 12 * 3600:
                 continue
+            if when > now + 120 * 86400:
+                continue          # a date typed without a year just after it passed gets saved as next year's
             name = row_get(notice, "event") or ("Live Card" if kind == "live_card" else "Fight Night")
             layout = layout_fn(notice)
             gone = card_cancelled(ctx, notice)
@@ -595,7 +597,7 @@ def next_event(ctx):
     for notice in ctx.q("SELECT * FROM card_notices WHERE guild_id = ? AND kind = 'live_card' ORDER BY id DESC LIMIT 3",
                         (ctx.gid,)):
         when = str(row_get(notice, "event_date", ""))
-        if not when.isdigit() or int(when) < now - 4 * 3600:
+        if not when.isdigit() or int(when) < now - 4 * 3600 or int(when) > now + 120 * 86400:
             continue
 
         name = row_get(notice, "event") or "Live Card"
@@ -8059,6 +8061,12 @@ def card_line(ctx, event):
             + (f" for the {weight} title." if title else "."))
 
 
+def short_name(name):
+    """'Joshua Van' -> 'Van'; 'Michael Chandler / Burn' -> 'Chandler / Burn'; 'Royval' -> 'Royval'."""
+    parts = [part.split()[-1] for part in (name or "").split("/") if part.strip()]
+    return " / ".join(parts) or (name or "")
+
+
 def og_data(ctx, kind, ref):
     """What the picture says, or None if there's nothing to show."""
     if kind == "fighter":
@@ -8080,7 +8088,7 @@ def og_data(ctx, kind, ref):
         return {"kind": "card", "title": event["name"], "side": f"{when:%A} {when.day} {when:%B}" if when else "",
                 "a": fighter_name(ctx, bouts[0][0]), "b": fighter_name(ctx, bouts[0][1]), "ids": list(bouts[0][:2]),
                 "golds": [bouts[0][0] in champs, bouts[0][1] in champs], "word": "vs", "count": len(bouts),
-                "rest": [f"{split_name(fighter_name(ctx, a))[1]} vs {split_name(fighter_name(ctx, b))[1]}" for a, b, _ in bouts[1:]]}
+                "rest": [f"{short_name(fighter_name(ctx, a))} vs {short_name(fighter_name(ctx, b))}" for a, b, _ in bouts[1:]]}
 
     def finished(name):
         fights = ctx.event_fights(ctx.gid, name)
@@ -8094,7 +8102,7 @@ def og_data(ctx, kind, ref):
 
         def line(f, last=True):
             names = [clean_name(ctx, f["winner_name"]), clean_name(ctx, f["loser_name"])]
-            names = [split_name(n)[1] for n in names] if last else names
+            names = [short_name(n) for n in names] if last else names
             return f"{names[0]} {'drew with' if f['method'] == 'DRAW' else 'vs' if f['method'] == 'NC' else 'beat'} {names[1]}"
         champs = champion_ids(ctx)
         return {"kind": "card", "title": title or name, "side": "Results", "a": clean_name(ctx, main["winner_name"]), "b": clean_name(ctx, main["loser_name"]),
